@@ -1,0 +1,232 @@
+"""Turning one video file into a vocals-only video, in sync with the original."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from .codecs import audio_encoder, faststart_args
+from .errors import ProcessingError
+from .probe import AudioStream, MediaInfo, probe
+from .segments import (
+    CHANNELS, RATE, Segment, cut_wav, join_wavs, plan_segments, wav_frames,
+)
+from .tools import Tools, run
+
+Log = Callable[[str], None]
+
+#: Scratch space wanted, as a multiple of the audio's size as 44.1 kHz stereo 16-bit PCM
+#: (extracted copy, segment copies, Demucs output, normalised vocals, final vocals).
+SCRATCH_FACTOR = 5
+#: Slack for the post-mux duration check, in audio frames (AAC frame = 1024 samples, MP3 = 1152).
+SYNC_TOLERANCE_FRAMES = 1152
+
+
+@dataclass
+class Options:
+    model: str = "htdemucs"
+    segment_minutes: float = 30.0
+    overwrite: bool = False
+
+
+def _scratch_check(info: MediaInfo, scratch: Path) -> None:
+    durations = [s.duration for s in info.audio if s.duration] or ([info.format_duration] if info.format_duration else [])
+    if not durations:
+        return
+    needed = max(durations) * RATE * CHANNELS * 2 * SCRATCH_FACTOR
+    free = shutil.disk_usage(scratch).free
+    if free < needed:
+        raise ProcessingError(
+            f"not enough free disk space for temporary files: need about {needed / 1e9:.1f} GB, "
+            f"{free / 1e9:.1f} GB free in {scratch} (set TMPDIR/TEMP to a bigger drive)"
+        )
+
+
+def extract_wav(tools: Tools, source: Path, stream: AudioStream, dst: Path) -> int:
+    """Decode one audio stream, losslessly, to 44.1 kHz stereo 16-bit WAV. Returns its length in samples."""
+    run(
+        [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source), "-map", f"0:a:{stream.position}",
+         "-vn", "-sn", "-dn", "-c:a", "pcm_s16le", "-ar", str(RATE), "-ac", str(CHANNELS), str(dst)],
+        what=f"extracting audio stream {stream.position}",
+    )
+    return wav_frames(dst)
+
+
+def separate_vocals(tools: Tools, model: str, wav_in: Path, workdir: Path) -> Path:
+    """Run Demucs for the vocal stem of one WAV; returns the path of the vocals file it wrote."""
+    out = workdir / "demucs-out"
+    out.mkdir(exist_ok=True)
+    run(
+        [*tools.demucs.argv, "-n", model, "-d", tools.device, "--two-stems=vocals", "-o", str(out), str(wav_in)],
+        what=f"Demucs on {wav_in.name}",
+    )
+    produced = sorted(out.glob(f"*/{wav_in.stem}/vocals.wav"))
+    if not produced:
+        raise ProcessingError(f"Demucs finished but wrote no vocals file for {wav_in.name}")
+    vocals = produced[0]
+    for leftover in vocals.parent.glob("no_vocals.*"):
+        leftover.unlink()
+    return vocals
+
+
+def _normalize(tools: Tools, src: Path, dst: Path) -> None:
+    """Whatever Demucs wrote -> 16-bit 44.1 kHz stereo PCM, the one format the splicing code handles."""
+    run(
+        [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(src), "-c:a", "pcm_s16le",
+         "-ar", str(RATE), "-ac", str(CHANNELS), str(dst)],
+        what="normalising separated audio",
+    )
+
+
+def separate_stream(
+    tools: Tools, opts: Options, wav: Path, total: int, workdir: Path, log: Log, label: str
+) -> Path:
+    """Vocals for a whole extracted stream, exactly ``total`` samples long, via overlapping segments if long."""
+    limit = max(1, int(opts.segment_minutes * 60 * RATE))
+    plan: List[Segment] = plan_segments(total, limit)
+    pieces: List[Path] = []
+    for i, seg in enumerate(plan):
+        part = f"{label} segment {i + 1}/{len(plan)}" if len(plan) > 1 else label
+        log(f"separating {part}")
+        if len(plan) == 1:
+            seg_in = wav
+        else:
+            seg_in = workdir / f"{label}-seg{i:03d}.wav"
+            cut_wav(wav, seg_in, seg.in_start, seg.in_end)
+        raw = separate_vocals(tools, opts.model, seg_in, workdir)
+        norm = workdir / f"{label}-seg{i:03d}-vocals.wav"
+        _normalize(tools, raw, norm)
+        shutil.rmtree(raw.parents[1], ignore_errors=True)
+        if len(plan) > 1:
+            seg_in.unlink()
+            trimmed = workdir / f"{label}-seg{i:03d}-core.wav"
+            cut_wav(norm, trimmed, seg.core_start - seg.in_start, seg.core_end - seg.in_start)
+            norm.unlink()
+            norm = trimmed
+        pieces.append(norm)
+    joined = workdir / f"{label}-vocals-44k.wav"
+    join_wavs(pieces, joined)
+    for piece in pieces:
+        piece.unlink(missing_ok=True)
+    return joined
+
+
+def finalize_wav(tools: Tools, vocals: Path, stream: AudioStream, total: int, dst: Path) -> None:
+    """Back to the stream's own sample rate and (up to stereo) channel count, exactly the original sample count."""
+    rate = stream.sample_rate or RATE
+    channels = min(stream.channels or CHANNELS, CHANNELS)
+    count = round(total * rate / RATE)
+    run(
+        [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(vocals),
+         "-af", f"aresample={rate},apad=whole_len={count},atrim=end_sample={count}",
+         "-ar", str(rate), "-ac", str(channels), "-c:a", "pcm_s16le", str(dst)],
+        what="matching separated audio to the original length",
+    )
+
+
+def _mux_command(
+    tools: Tools, source: Path, info: MediaInfo, wavs: List[Path], dst: Path, with_subtitles: bool
+) -> List[str]:
+    cmd = [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source)]
+    for stream, wav in zip(info.audio, wavs):
+        if abs(stream.start_time) >= 0.0005:
+            cmd += ["-itsoffset", f"{stream.start_time:.6f}"]
+        cmd += ["-i", str(wav)]
+    cmd += ["-map", "0:v?"]
+    if with_subtitles:
+        cmd += ["-map", "0:s?", "-map", "0:t?"]
+    for i in range(len(wavs)):
+        cmd += ["-map", f"{i + 1}:a:0"]
+    cmd += ["-map_metadata", "0", "-map_chapters", "0", "-c:v", "copy"]
+    if with_subtitles:
+        cmd += ["-c:s", "copy", "-c:t", "copy"]
+    cmd += audio_encoder(dst.suffix)
+    for i, stream in enumerate(info.audio):
+        for key, value in stream.tags.items():
+            cmd += [f"-metadata:s:a:{i}", f"{key}={value}"]
+        cmd += [f"-disposition:a:{i}", "default" if stream.default else "0"]
+    cmd += faststart_args(dst.suffix)
+    cmd.append(str(dst))
+    return cmd
+
+
+def mux(tools: Tools, source: Path, info: MediaInfo, wavs: List[Path], dst: Path, log: Log) -> None:
+    try:
+        run(_mux_command(tools, source, info, wavs, dst, with_subtitles=True), what="writing the output video")
+    except ProcessingError:
+        if not info.has_subtitles:
+            raise
+        log("warning: subtitles could not be kept in this container; writing the video without them")
+        dst.unlink(missing_ok=True)
+        run(_mux_command(tools, source, info, wavs, dst, with_subtitles=False), what="writing the output video")
+
+
+def verify_sync(original: MediaInfo, produced: MediaInfo) -> None:
+    """Fail unless every audio stream still starts and ends where it did, to within one audio frame.
+
+    Start and end positions are compared (not raw durations): the encoder's own priming and padding move a
+    stream's reported start and length by up to a frame, but never the position of the sound itself.
+    """
+    if len(produced.audio) != len(original.audio):
+        raise ProcessingError(
+            f"output has {len(produced.audio)} audio streams, the original {len(original.audio)}"
+        )
+    for before, after in zip(original.audio, produced.audio):
+        tolerance = SYNC_TOLERANCE_FRAMES / (before.sample_rate or RATE) + 0.002
+        start_error = abs(after.start_time - before.start_time)
+        if start_error > tolerance:
+            raise ProcessingError(
+                f"audio stream {before.position}: start differs from the original by {start_error * 1000:.1f} ms "
+                f"(allowed {tolerance * 1000:.1f} ms)"
+            )
+        if before.duration is not None and after.duration is not None:
+            end_error = abs((after.start_time + after.duration) - (before.start_time + before.duration))
+            if end_error > tolerance:
+                raise ProcessingError(
+                    f"audio stream {before.position}: end differs from the original by {end_error * 1000:.1f} ms "
+                    f"(allowed {tolerance * 1000:.1f} ms)"
+                )
+
+
+def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: Log) -> str:
+    """Process one video. Returns ``"done"`` or ``"skipped"``; raises ProcessingError on failure."""
+    if output.exists() and not opts.overwrite:
+        log(f"skipped: {output} already exists (use --overwrite to replace it)")
+        return "skipped"
+    info = probe(tools.ffprobe, source)
+    if not info.audio:
+        log("skipped: no audio stream")
+        return "skipped"
+    for stream in info.audio:
+        if stream.sample_rate <= 0 or stream.channels <= 0:
+            raise ProcessingError(f"audio stream {stream.position} has no usable sample rate or channel count")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    partial = output.with_name(f"{output.stem}.partial{output.suffix}")
+    workdir = Path(tempfile.mkdtemp(prefix="vocals-only-"))
+    try:
+        _scratch_check(info, workdir)
+        finals: List[Path] = []
+        for stream in info.audio:
+            label = f"a{stream.position}"
+            log(f"extracting audio stream {stream.position + 1}/{len(info.audio)}")
+            wav = workdir / f"{label}.wav"
+            total = extract_wav(tools, source, stream, wav)
+            vocals = separate_stream(tools, opts, wav, total, workdir, log, label)
+            wav.unlink()
+            final = workdir / f"{label}-final.wav"
+            finalize_wav(tools, vocals, stream, total, final)
+            vocals.unlink()
+            finals.append(final)
+        log("writing output video")
+        mux(tools, source, info, finals, partial, log)
+        verify_sync(info, probe(tools.ffprobe, partial))
+        os.replace(partial, output)
+        return "done"
+    finally:
+        partial.unlink(missing_ok=True)
+        shutil.rmtree(workdir, ignore_errors=True)

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vocals-only"
+version = "0.1.0"
+description = "Remove music from videos, keeping only the vocals, fully in sync with the picture."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+vocals-only = "vocals_only.cli:main"
+
+[project.optional-dependencies]
+# Source separation engine. Installs PyTorch, which is large. numpy is needed by Demucs but not declared by it.
+separation = ["demucs", "numpy"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "ffmpeg: needs ffmpeg and ffprobe on PATH",
+    "real_demucs: needs a real Demucs install (opt in with VOCALS_ONLY_REAL_DEMUCS=1)",
+    "sample: real validation on sample/10_Min_Bis and Tris.mp4 with a real Demucs (minutes on CPU, ~90 s on GPU)",
+]

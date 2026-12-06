@@ -1,0 +1,79 @@
+# Functional architecture
+
+What vocals-only does for its users, as it is now. Decisions and their dates are in
+[functional-architecture-history.md](functional-architecture-history.md); the physical design is in
+[technical-architecture.md](technical-architecture.md).
+
+```mermaid
+flowchart LR
+    User([User]) -->|path + options| Select[Select videos]
+    Select -->|file, folder, or folder tree| Plan[Plan results]
+    Plan -->|source and result path pairs| Process[Remove music from one video]
+    Process -->|vocals-only video| Results[(Result videos)]
+    Process -->|per-file status| Report[Progress and summary]
+    Report --> User
+    Originals[(Original videos)] --> Select
+    Originals --> Process
+```
+
+## Purpose and users
+
+The user has videos, typically training videos, whose background music is annoying. They want the same videos with
+only the voices left, so they can play their own music and still hear the instructions. The tool is a standalone
+command-line program for Windows and macOS; it has no interface other than its command line and its output files.
+
+## Capabilities
+
+### Selecting videos
+
+- The input is one path: a video file, a folder, or a folder with `--recursive`.
+- A folder yields the videos directly inside it; recursion adds every nested subfolder.
+- Videos are recognised by extension (mp4, mkv, mov, avi, webm, m4v, wmv, flv, ts), case-insensitively.
+- The tool's own results (names ending in `-vocals`, also while being written) are never selected, so a command can be
+  repeated safely.
+- A path that does not exist, or a single file that is not a video, is refused before any work.
+
+### Planning results
+
+- Every result is named `<name>-vocals<ext>`, in the original's container.
+- By default it sits beside its original. `--output-dir` puts it under another folder, reproducing the subfolder
+  layout of the input folder. `--output-file` names the exact result for a single input file and is the only case
+  where no `-vocals` is added; it is refused together with a folder.
+- A result that would be the original file itself is refused.
+- `--dry-run` shows the plan and does nothing else; it needs no installed dependency.
+
+### Removing the music from one video
+
+- Every audio stream of the video is replaced by its vocals; the picture, other streams, chapters and metadata are
+  kept, and the picture is never re-encoded.
+- The vocals keep the stream's sample rate, channel layout (up to stereo), language and title tags, default flag, and
+  position on the video's timeline.
+- **Sync rule:** each audio stream starts and ends where the original did, to within one audio frame, at every point of
+  the file. A written video that breaks this rule is not delivered: the file fails.
+- A video with no audio stream is skipped with a message. A result that already exists is skipped unless `--overwrite`.
+- Everything that is not a voice is removed: sound effects and demonstrations disappear with the music, and a trace of
+  music can remain.
+- A result appears only when complete. An interruption or failure leaves no partial result and no temporary data, and
+  never touches the original.
+
+### Reporting
+
+- Progress is shown per file and stage. The run ends with a summary of processed, skipped and failed files and the
+  reason for each failure.
+- Exit status: 0 all processed or skipped; 1 some file failed (the rest were still processed); 2 invalid command line,
+  missing path, or missing dependency (nothing processed); 130 interrupted.
+- Missing dependencies are named, with how to install them, before any file is touched. When an NVIDIA GPU exists but
+  cannot be used, the tool says so and why it is slower.
+- `--help` documents every option, with examples, exit statuses and environment variables.
+
+### Choosing the compute device
+
+- `auto` uses an NVIDIA GPU if available, else an Apple GPU, else the CPU; the user can force `cpu`, `cuda` or `mps`.
+  The device in use is announced at the start of a run.
+
+## Verification as a product capability
+
+The behaviour above is checked against a real video: the project's sample is transformed with the real separation
+engine and compared with the original (structure, integrity, sync at several points, voice kept) and, with music of
+known content mixed in, against the clean original (voice recovered, music removed). This runs with every regression
+test run. See [TESTING.md](../TESTING.md).

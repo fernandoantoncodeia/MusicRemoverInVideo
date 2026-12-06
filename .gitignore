@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+.venv/
+
+# the sample video (175 MB) and anything generated from it stay local
+sample/
+report.json

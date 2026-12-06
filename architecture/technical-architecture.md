@@ -1,0 +1,92 @@
+# Technical architecture
+
+How vocals-only is built, as it is now. Decisions and their dates are in
+[technical-architecture-history.md](technical-architecture-history.md); behaviour is described in
+[functional-architecture.md](functional-architecture.md).
+
+```mermaid
+flowchart TB
+    subgraph Python["vocals-only (Python 3.10+, standard library only)"]
+        CLI[cli.py: arguments, batch loop, exit codes]
+        Disc[discovery.py: file selection, output paths]
+        Pipe[pipeline.py: per-file pipeline]
+        Seg[segments.py: segment plan, WAV cut and join]
+        Probe[probe.py: ffprobe JSON parsing]
+        Codec[codecs.py: encoder per container]
+        Tools[tools.py: tool lookup, device detection, subprocess runner]
+        CLI --> Disc
+        CLI --> Tools
+        CLI --> Pipe
+        Pipe --> Probe
+        Pipe --> Seg
+        Pipe --> Codec
+        Pipe --> Tools
+    end
+    Tools -->|subprocess| FFmpeg[[ffmpeg / ffprobe]]
+    Tools -->|subprocess| Demucs[[Demucs + PyTorch]]
+    Demucs -->|CUDA / MPS / CPU| HW[(GPU or CPU)]
+    FFmpeg --> Files[(Videos on disk)]
+    Pipe --> Temp[(Temp folder: WAV working files)]
+    Validate[scripts/validate_sample.py] -->|runs| CLI
+    Validate -->|compares| Files
+```
+
+## Runtime
+
+- Python package `vocals_only` (`src/` layout), console script `vocals-only`. The package itself depends only on the
+  standard library. ffmpeg, ffprobe and Demucs are external programs run as subprocesses with a UTF-8 environment, so
+  PyTorch never loads into the tool's process and Windows code-page problems with non-ASCII paths do not arise.
+- Dependency lookup: ffmpeg/ffprobe via `VOCALS_ONLY_FFMPEG`/`VOCALS_ONLY_FFPROBE` or `PATH`; Demucs via
+  `--demucs-cmd`, `demucs` on `PATH`, or `python -m demucs`. A `--help` self-check runs Demucs before any file is
+  touched. Install extra `separation` = `demucs` + `numpy` (Demucs does not declare numpy).
+- Device detection (`auto`) asks the PyTorch that Demucs uses (the interpreter beside the Demucs launcher, or the
+  current one for `-m demucs`) for cuda, then mps, else cpu; any failure means cpu. Demucs is started with the chosen
+  `-d` value.
+
+## Per-file pipeline
+
+1. **Probe** with ffprobe: audio streams (position, rate, channels, start time, duration, language/title tags,
+   default flag), presence of video and subtitles. No audio: skip.
+2. **Scratch check**: free space in the temp folder against about 5x the audio as 44.1 kHz stereo 16-bit PCM.
+3. **Per audio stream**: extract losslessly to WAV (44.1 kHz, stereo, 16-bit; the format Demucs works in) → plan
+   segments → separate each (`demucs -n <model> -d <device> --two-stems=vocals`; only `vocals.wav` is kept) →
+   normalise to the same PCM format → trim each segment to its core and join by exact sample counts →
+   convert back to the stream's own rate and up-to-stereo channel count, padded or trimmed to exactly the original
+   number of samples.
+4. **Mux** with ffmpeg: video, subtitles and attachments copied, vocals encoded with the container's audio encoder
+   (`codecs.py`), original start offset applied with `-itsoffset`, tags and default flag restored, metadata and
+   chapters from the original. Written to `<name>-vocals.partial<ext>`; if subtitles cannot be kept in the container the
+   mux is retried without them, with a warning.
+5. **Verify** with ffprobe: each audio stream's start and end (start + duration) must be within one audio frame
+   (1152 samples plus 2 ms) of the original's. Then an atomic rename to the final name.
+6. **Cleanup** in `finally`: partial file and temp folder are removed on success, failure and Ctrl-C.
+
+## Sync mechanics
+
+The extracted WAV is a lossless, full-length decode, so no timestamp-dependent step can accumulate drift. Segments
+are cut by sample count: cores tile the stream exactly (equal lengths, N = ceil(length / limit)), each fed with a 2 s
+margin on each side that is cut away after separation. The decoded stream includes the source encoder's priming
+samples and the container reports a matching start time; the tool restores that start time with `-itsoffset`, and the
+AAC encoder's own priming moves reported start and length by up to one frame without moving the sound. For that reason
+the check compares start and end positions rather than raw durations.
+
+## Output naming and discovery
+
+Pure functions in `discovery.py` (`derive_output`, `plan_jobs`) are shared by the dry run and the real run, so both
+always agree. Own outputs are recognised by a `-vocals` (or `-vocals.partial`) stem suffix.
+
+## Testing
+
+- `tests/`: unit and end-to-end tests with ffmpeg-generated videos and `tests/fixtures/fake_demucs.py`.
+- `scripts/validate_sample.py` (run by `tests/test_sample_validation.py`): real Demucs on `sample/10_Min_Bis and
+  Tris.mp4`, scenarios `as-is` and `with-music` (deterministic synthetic music mixed in), comparing original and
+  transformed with numpy on 16 kHz mono envelopes and waveforms. Fails rather than skips when Demucs is missing.
+- `scripts/check_architecture_docs.py` (run by `tests/test_architecture_docs.py`): the architecture documents and
+  the per-change gate records.
+
+## Environment facts
+
+- Reference machine: Windows 11, NVIDIA GeForce RTX 5080 (Blackwell, compute capability 12.0), which needs a
+  PyTorch build for CUDA 12.8 (`cu128`); torch and torchaudio must come from the same index.
+- Measured on it: 11 minutes of audio in about 30 s end to end on the GPU (Demucs about 21 s of that, the final mux
+  about 9 s).
