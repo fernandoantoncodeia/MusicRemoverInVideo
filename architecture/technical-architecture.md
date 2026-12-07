@@ -38,6 +38,10 @@ flowchart TB
 - Python package `vocals_only` (`src/` layout), console script `vocals-only`. The package itself depends only on the
   standard library. ffmpeg, ffprobe and Demucs are external programs run as subprocesses with a UTF-8 environment, so
   PyTorch never loads into the tool's process and Windows code-page problems with non-ASCII paths do not arise.
+- The tool's own console output is also code-page safe: stdout/stderr are reconfigured to `backslashreplace`, so a file
+  name with characters the console lacks (emoji) prints as `\U0001f525` escapes instead of raising. Reporting a
+  file never fails it; any unexpected exception in one file is recorded as that file's failure and the batch goes on.
+  Folder listing uses `os.walk`, which skips unreadable folders instead of aborting.
 - Dependency lookup: ffmpeg/ffprobe via `VOCALS_ONLY_FFMPEG`/`VOCALS_ONLY_FFPROBE` or `PATH`; Demucs via
   `--demucs-cmd`, `demucs` on `PATH`, or `python -m demucs`. A `--help` self-check runs Demucs before any file is
   touched. Install extra `separation` = `demucs` + `numpy` (Demucs does not declare numpy).

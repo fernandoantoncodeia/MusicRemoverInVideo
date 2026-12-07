@@ -44,11 +44,19 @@ class Job:
 
 def find_videos(root: Path, recursive: bool, exclude_dir: Optional[Path] = None) -> List[Path]:
     """Video files in ``root`` (and its subfolders when recursive), in a stable order."""
-    walker = root.rglob("*") if recursive else root.iterdir()
-    found = [
-        p for p in walker
-        if p.is_file() and is_video(p) and not (exclude_dir is not None and _inside(p, exclude_dir))
-    ]
+    found: List[Path] = []
+    # os.walk skips folders it cannot read (onerror ignored) instead of aborting the whole listing
+    for folder, dirs, files in os.walk(root):
+        if not recursive:
+            dirs[:] = []
+        for name in files:
+            p = Path(folder) / name
+            try:
+                ok = is_video(p) and not (exclude_dir is not None and _inside(p, exclude_dir))
+            except OSError:
+                ok = False
+            if ok:
+                found.append(p)
     return sorted(found, key=lambda p: [part.lower() for part in p.relative_to(root).parts])
 
 

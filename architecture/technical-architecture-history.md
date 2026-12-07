@@ -104,3 +104,10 @@ The mode writes an all-zero WAV of the original's exact length and restores beep
 off, so alignment, `finalize_wav`, the mux and the sync verification are shared with the vocals path. Dependency
 checking skips Demucs and the device; output naming takes a per-mode suffix and own-output recognition accepts both
 `-vocals` and `-beeps`. Change: `add-only-beeps-mode`.
+
+### 2026-12-07 — Console output is code-page safe; one file can never stop the batch
+
+A batch over 2005 files died at file 122 with `UnicodeEncodeError` printing a name containing an emoji to a cp1252
+redirected stdout, before the per-file `try` (the progress line was printed outside it). Streams are now reconfigured
+with `errors="backslashreplace"`, `_say` has its own fallback and never raises, and folder discovery uses `os.walk`
+so an unreadable folder or entry is skipped. The per-file `except Exception` already isolates the rest.

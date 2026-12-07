@@ -73,3 +73,9 @@ Revises the entry above: keeping every beep-like pitch always let stray tones fr
 (517 and 603 Hz beside an injected 991 Hz timer in the full sample), so it was not silent outside the beeps. With a
 clear timer only its pitch is kept; with none, every beep-like pitch is, so weak signs are still honoured. Change:
 `add-only-beeps-mode`.
+
+### 2026-12-07 — One file, name or folder never stops a batch
+
+A 2005-file run died at an emoji file name (console encoding error while printing). File names are now printed with
+unencodable characters as escapes, reporting never fails a file, and unreadable folders are skipped during discovery.
+Change: `fix-batch-survives-unprintable-names`.

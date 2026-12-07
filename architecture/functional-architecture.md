@@ -88,6 +88,8 @@ command-line program for Windows and macOS; it has no interface other than its c
 
 - Progress is shown per file and stage. The run ends with a summary of processed, skipped and failed files and the
   reason for each failure.
+- No single file, file name or folder stops a batch: names the console cannot show print as `🔥`-style escapes, and an
+  unreadable folder is skipped.
 - Exit status: 0 all processed or skipped; 1 some file failed (the rest were still processed); 2 invalid command line,
   missing path, or missing dependency (nothing processed); 130 interrupted.
 - Missing dependencies are named, with how to install them, before any file is touched. When an NVIDIA GPU exists but

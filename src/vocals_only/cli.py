@@ -142,8 +142,32 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _configure_streams() -> None:
+    """Never let a character the console code page lacks (emoji in a file name, say) crash the run.
+
+    Unencodable characters are written as ``\\U0001f525`` escapes instead of raising UnicodeEncodeError.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(errors="backslashreplace")
+            except (OSError, ValueError):
+                pass
+
+
 def _say(message: str) -> None:
-    print(message, flush=True)
+    """Print a progress line; reporting must never be the thing that fails a file or the batch."""
+    try:
+        print(message, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        try:
+            print(message.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+        except (UnicodeError, OSError):
+            pass
+    except OSError:
+        pass
 
 
 def _run_jobs(
@@ -173,6 +197,7 @@ def _run_jobs(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    _configure_streams()
     args = build_parser().parse_args(argv)
     try:
         if args.segment_minutes <= 0:
