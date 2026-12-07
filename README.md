@@ -17,7 +17,9 @@ For every video it is given the tool:
 1. reads the video's audio stream(s);
 2. uses the [Demucs](https://github.com/facebookresearch/demucs) neural network to split each one into *vocals* and
    *everything else* (music, effects, noise);
-3. discards everything except the vocals;
+3. discards everything except the vocals, but keeps **timer beeps** (the cues that mark the start and end of a set in
+   workout videos): it checks each video for them and puts them back, without the music around them (see
+   [USAGE.md](USAGE.md#timer-beeps));
 4. writes a **new** video with the **original picture, copied bit for bit** (no re-encoding, no quality loss) and the
    vocals as sound.
 

@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from . import __version__
+from . import __version__, beeps
 from .discovery import Job, plan_jobs
 from .errors import OutputConflict, ProcessingError, UsageError, VocalsOnlyError
-from .pipeline import Options, process_file
+from .pipeline import BeepWarning, Options, process_file
 from .tools import Tools, check_dependencies
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
@@ -43,6 +43,7 @@ Files that end in -vocals (this tool's own results) are never processed again.
 exit status:
   0  every selected file was processed or deliberately skipped (already done, or no audio)
   1  at least one file failed (the others were still processed; failures are listed at the end)
+     (possible-beeps warnings at the end never change the exit status)
   2  bad command line, path not found, or a missing dependency (nothing was processed)
   130  interrupted with Ctrl-C (temporary files are removed, originals untouched)
 
@@ -113,6 +114,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="how to start Demucs when it is not found automatically, e.g. "
         "\"C:\\tools\\venv\\Scripts\\demucs.exe\" (default: 'demucs' on PATH, else python -m demucs)",
     )
+    bp = p.add_argument_group(
+        "timer beeps (the separation removes them, because they are not voices)",
+        "By default every video is checked for timer beeps (short, loud, pure tones that repeat at one pitch). "
+        "A clear pattern is kept automatically; weak signs are only reported at the end of the run.",
+    )
+    mode = bp.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--keep-beeps", action="store_true",
+        help="always put the beeps back, even if the check is not sure (only a narrow band around each beep is "
+        "restored, so the music stays out). Needs numpy",
+    )
+    mode.add_argument(
+        "--no-keep-beeps", action="store_true",
+        help="never keep beeps, and skip the check",
+    )
     p.add_argument("-V", "--version", action="version", version=f"vocals-only {__version__}")
     return p
 
@@ -121,14 +137,16 @@ def _say(message: str) -> None:
     print(message, flush=True)
 
 
-def _run_jobs(jobs: List[Job], tools: Tools, opts: Options) -> Tuple[int, int, List[Tuple[Job, str]]]:
+def _run_jobs(
+    jobs: List[Job], tools: Tools, opts: Options, warnings: List[BeepWarning]
+) -> Tuple[int, int, List[Tuple[Job, str]]]:
     done = skipped = 0
     failures: List[Tuple[Job, str]] = []
     for n, job in enumerate(jobs, 1):
         prefix = f"[{n}/{len(jobs)}] {job.source.name}"
         _say(prefix)
         try:
-            status = process_file(job.source, job.output, tools, opts, lambda m: _say(f"    {m}"))
+            status = process_file(job.source, job.output, tools, opts, lambda m: _say(f"    {m}"), warnings)
         except ProcessingError as exc:
             _say(f"    FAILED: {exc}")
             failures.append((job, str(exc)))
@@ -177,9 +195,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for note in tools.notes:
         _say(f"note: {note}")
 
-    opts = Options(model=args.model, segment_minutes=args.segment_minutes, overwrite=args.overwrite)
+    keep = True if args.keep_beeps else False if args.no_keep_beeps else None
+    if keep and not beeps.available():
+        print("error: --keep-beeps needs numpy, which is not installed (pip install numpy, "
+              "or pip install \".[separation]\")", file=sys.stderr)
+        return EXIT_USAGE
+    if keep is None and not beeps.available():
+        _say("note: numpy is not installed, so timer beeps are not looked for (pip install numpy to enable it)")
+    opts = Options(model=args.model, segment_minutes=args.segment_minutes, overwrite=args.overwrite, keep_beeps=keep)
+    warnings: List[BeepWarning] = []
     try:
-        done, skipped, failures = _run_jobs(jobs, tools, opts)
+        done, skipped, failures = _run_jobs(jobs, tools, opts, warnings)
     except KeyboardInterrupt:
         print("\ninterrupted; temporary files removed, originals untouched", file=sys.stderr)
         return 130
@@ -187,4 +213,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _say(f"\nProcessed {done}, skipped {skipped}, failed {len(failures)} of {len(jobs)} file(s).")
     for job, reason in failures:
         _say(f"  FAILED {job.source}: {reason}")
+    if warnings:
+        _say("\nWarning: possible timer beeps were found but not kept (the evidence was not clear):")
+        for w in warnings:
+            _say(f"  {w.source}: {w.count} tones at about {w.pitch:.0f} Hz")
+        _say("  Re-run those files with --keep-beeps (and --overwrite) to keep them.")
     return EXIT_FAILED if failures else EXIT_OK

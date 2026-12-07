@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from . import beeps
 from .codecs import audio_encoder, faststart_args
 from .errors import ProcessingError
 from .probe import AudioStream, MediaInfo, probe
@@ -31,6 +33,16 @@ class Options:
     model: str = "htdemucs"
     segment_minutes: float = 30.0
     overwrite: bool = False
+    #: Beep keeping: None = judge each stream and keep on a clear pattern, True = always, False = never.
+    keep_beeps: Optional[bool] = None
+
+
+@dataclass
+class BeepWarning:
+    """Weak signs of timer beeps in a file: not kept, reported at the end of the run."""
+    source: Path
+    pitch: float
+    count: int
 
 
 def _scratch_check(info: MediaInfo, scratch: Path) -> None:
@@ -167,7 +179,27 @@ def mux(tools: Tools, source: Path, info: MediaInfo, wavs: List[Path], dst: Path
         run(_mux_command(tools, source, info, wavs, dst, with_subtitles=False), what="writing the output video")
 
 
-def verify_sync(original: MediaInfo, produced: MediaInfo, decoded: Optional[List[float]] = None) -> None:
+_TIME = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def decoded_length(tools: Tools, path: Path, position: int) -> float:
+    """Where the decoded audio of one stream ends, in seconds on the container timeline (MKV only declares a rounded length)."""
+    proc = run(
+        [tools.ffmpeg, "-nostdin", "-v", "info", "-stats", "-i", str(path), "-map", f"0:a:{position}",
+         "-vn", "-f", "null", "-"],
+        what=f"measuring the audio length of {path.name}",
+    )
+    found = _TIME.findall(proc.stderr or "")
+    if not found:
+        raise ProcessingError(f"could not measure the audio length of {path.name}")
+    h, m, s = found[-1]
+    return int(h) * 3600 + int(m) * 60 + float(s)
+
+
+def verify_sync(
+    original: MediaInfo, produced: MediaInfo, decoded: Optional[List[float]] = None,
+    produced_decoded: Optional[List[float]] = None,
+) -> None:
     """Fail unless every audio stream still starts and ends where it did, to within one audio frame.
 
     Positions are relative to each container's own start (the video's start), so the audio/video relationship is
@@ -191,8 +223,9 @@ def verify_sync(original: MediaInfo, produced: MediaInfo, decoded: Optional[List
                 f"(allowed {tolerance * 1000:.1f} ms)"
             )
         expected = decoded[i] if decoded is not None else before.duration
-        if expected is not None and after.duration is not None:
-            end_error = abs((after_start + after.duration) - (before_start + expected))
+        got = produced_decoded[i] if produced_decoded is not None else after.duration
+        if expected is not None and got is not None:
+            end_error = abs((after_start + got) - (before_start + expected))
             if end_error > tolerance:
                 raise ProcessingError(
                     f"audio stream {before.position}: end differs from the original by {end_error * 1000:.1f} ms "
@@ -200,8 +233,36 @@ def verify_sync(original: MediaInfo, produced: MediaInfo, decoded: Optional[List
                 )
 
 
-def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: Log) -> str:
-    """Process one video. Returns ``"done"`` or ``"skipped"``; raises ProcessingError on failure."""
+def _beep_plan(wav: Path, opts: Options, source: Path, label: str, log: Log,
+               warnings: Optional[List[BeepWarning]]) -> Optional[List[beeps.Beep]]:
+    """Which beeps to put back into this stream's vocals (None: none), judged on the original audio."""
+    if opts.keep_beeps is False:
+        return None
+    if opts.keep_beeps is None and not beeps.available():
+        return None
+    found = beeps.assess_wav(wav)
+    if opts.keep_beeps:
+        if not found.recurring:
+            log(f"{label}: no timer beeps found")
+            return None
+        return found.recurring
+    if found.verdict == beeps.CLEAR:
+        log(f"{label}: timer beeps detected ({found.count} at {found.pitch:.0f} Hz); keeping them "
+            f"(--no-keep-beeps turns this off)")
+        return found.beeps
+    if found.verdict == beeps.WEAK:
+        log(f"{label}: possible timer beeps ({found.count} at {found.pitch:.0f} Hz), not kept")
+        if warnings is not None:
+            warnings.append(BeepWarning(source, found.pitch, found.count))
+    return None
+
+
+def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: Log,
+                 beep_warnings: Optional[List[BeepWarning]] = None) -> str:
+    """Process one video. Returns ``"done"`` or ``"skipped"``; raises ProcessingError on failure.
+
+    Weak signs of timer beeps are appended to ``beep_warnings`` (when given) for the caller to report.
+    """
     if output.exists() and not opts.overwrite:
         log(f"skipped: {output} already exists (use --overwrite to replace it)")
         return "skipped"
@@ -226,7 +287,14 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
             wav = workdir / f"{label}.wav"
             total = extract_wav(tools, source, stream, wav)
             decoded.append(total / RATE)
+            plan = _beep_plan(wav, opts, source, f"audio stream {stream.position + 1}", log, beep_warnings)
             vocals = separate_stream(tools, opts, wav, total, workdir, log, label)
+            if plan:
+                report = beeps.restore(wav, vocals, plan)
+                if report.restored:
+                    log(f"kept {len(report.restored)} beeps at {report.pitch:.0f} Hz")
+                else:
+                    log("no beep needed restoring (the separation had kept them)")
             wav.unlink()
             final = workdir / f"{label}-final.wav"
             finalize_wav(tools, vocals, stream, total, final)
@@ -234,7 +302,12 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
             finals.append(final)
         log("writing output video")
         mux(tools, source, info, finals, partial, log)
-        verify_sync(info, probe(tools.ffprobe, partial), decoded)
+        made = probe(tools.ffprobe, partial)
+        # ffmpeg's reported time is where the audio ends on the container timeline: take the start off for a length.
+        measured = [
+            decoded_length(tools, partial, i) - (a.start_time - made.start_time) for i, a in enumerate(made.audio)
+        ]
+        verify_sync(info, made, decoded, measured)
         os.replace(partial, output)
         return "done"
     finally:

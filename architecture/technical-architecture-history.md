@@ -66,3 +66,34 @@ absolute stream start was applied twice. The offset is now `stream.start_time - 
 compares positions relative to each container's own start, and checks the end against the length of the audio actually
 decoded from the original (containers can declare a length that is several frames off, which also made five files
 fail). A regression test builds a source with a late timeline.
+
+### 2026-12-07 — Beep detection on the original, confirmed against the vocals, restored band-limited
+
+`beeps.py` (numpy, imported lazily) finds candidate tones with an STFT purity test on the original 44.1 kHz WAV,
+keeps pitches that recur at least three times and whose band energy is at least 10 dB lower in the vocals, then adds
+the original band-passed to pitch +/- 60 Hz (faded) to the joined vocals before `finalize_wav`. Working on two WAVs of
+identical length means nothing moves and the sync verification is unchanged; blocks of about 60 s keep memory flat.
+A purity test alone is not enough: the real file shows voice and music fragments at 300-600 Hz pass it. Change:
+`add-keep-beeps`.
+
+### 2026-12-07 — Two-stage beep handling: assessment on the original, vocals test at restore
+
+The verdict (clear, weak, none) is computed from the original WAV right after extraction because the vocals do not
+exist yet; the vocals-band test moves to restore time so only sound the separation removed comes back. Weak verdicts
+travel back to the batch loop as warnings printed after the summary. Without numpy the assessment is skipped with one
+warning unless `--keep-beeps` is given, which exits 2. Change: `add-keep-beeps`.
+
+### 2026-12-07 — Beep verdict thresholds set from the real library
+
+Surveying 27 real videos showed the first thresholds were wrong: a percentage of starts on a grid let a 517 Hz music
+pitch outrank the 991 Hz timer, and a bare "recurring pure tone" test flagged 22 of 26 files. The verdict now first
+requires a *beep-like* pitch (3+ tones, at least 70 % of them 150 ms or longer with RMS at least 0.07), then calls it
+clear when at least 5 strong tones lie on one regular grid (period 5-120 s, tolerance 50 ms) and are at least 40 % of the
+pitch's tones, weak otherwise. Real timers had 14-61 tones on the grid; other pitches at most 7. Result on the library:
+6 clear (4 distinct timers), 4 weak, 17 none. A forced run restores only beep-like pitches. Change: `add-keep-beeps`.
+
+### 2026-12-07 — Sync check measures the written audio by decoding it
+
+MKV declares no audio length, only a rounded DURATION tag ending on a packet boundary (23 ms too long on a real file, which with the
+19 ms of the original made two files fail at 41-42 ms). The check now decodes each written audio stream to learn where it
+ends, minus the stream's start offset. Change: `fix-sync-check-decoded-output`.

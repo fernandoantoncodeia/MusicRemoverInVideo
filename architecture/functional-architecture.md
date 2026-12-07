@@ -9,6 +9,10 @@ flowchart LR
     User([User]) -->|path + options| Select[Select videos]
     Select -->|file, folder, or folder tree| Plan[Plan results]
     Plan -->|source and result path pairs| Process[Remove music from one video]
+    Process --> Assess[Assess beep pattern]
+    Assess -.->|"clear, or --keep-beeps"| Beeps[Restore timer beeps]
+    Beeps -.-> Process
+    Assess -.->|weak signs| Report
     Process -->|vocals-only video| Results[(Result videos)]
     Process -->|per-file status| Report[Progress and summary]
     Report --> User
@@ -55,6 +59,19 @@ command-line program for Windows and macOS; it has no interface other than its c
   music can remain.
 - A result appears only when complete. An interruption or failure leaves no partial result and no temporary data, and
   never touches the original.
+
+### Keeping timer beeps
+
+- Each video's audio is assessed before separation. A **clear** timer pattern (at least 5 loud beeps of 150 ms or more at
+  one pitch, most starting on a regular time grid) turns beep keeping on automatically, and the run says so and how to
+  turn it off. **Weak signs** (a few similar tones, or many at irregular times) leave it off and are listed in a warning
+  at the end of the run, naming the file and the option that would keep them. Anything less is silent.
+- `--keep-beeps` forces keeping on whatever the assessment says; `--no-keep-beeps` forces it off and skips the analysis.
+  Giving both is a usage error. The warning never changes the exit status.
+- When on, the beeps of the stream (near-pure tones, 0.1-3 s, recurring at one pitch, removed by the separation) are
+  restored into its vocals, only the narrow band around the pitch and only while it sounds, with faded edges, so the
+  music around it stays out. Voices are never duplicated.
+- The run states how many beeps were kept and at which pitch. Length and sync are unchanged.
 
 ### Reporting
 

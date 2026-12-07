@@ -9,17 +9,23 @@ end-to-end tests that build small videos with ffmpeg and run the real pipeline w
 (`tests/fixtures/fake_demucs.py`, which passes the audio through as "vocals"). They cover the video copied untouched,
 sync with an audio start offset, long audio in segments, several audio streams and tags, other containers, no-audio
 files, existing outputs, failures and Ctrl-C leaving nothing behind, a bad file inside a batch, folders, recursion,
-`--output-dir`, `--output-file`, `--dry-run`, missing ffmpeg, and paths with spaces and non-ASCII characters.
+`--output-dir`, `--output-file`, `--dry-run`, missing ffmpeg, and paths with spaces and non-ASCII characters. Timer beeps have their own tests:
+`tests/test_beeps.py` (synthetic audio: regular timers at several pitches and levels give a clear verdict, odd tones
+are weak, music, voice-like harmonics, clicks and lone tones are none, restoration touches only the beep band, with
+faded edges and unchanged length) and `tests/test_beeps_e2e.py` (the pipeline and command line with a Demucs stand-in
+that removes the tone: automatic keeping, the end-of-run warning, both flags, missing numpy).
 
 ## 2. Real validation on the sample video (about 90 s on a GPU)
 
 `scripts/validate_sample.py`, run by `tests/test_sample_validation.py`. It runs the **real tool with a real Demucs**
-on `sample/10_Min_Bis and Tris.mp4` and compares the **original** with the **transformed** video, in two scenarios:
+on `sample/10_Min_Bis and Tris.mp4` and compares the **original** with the **transformed** video, in three scenarios:
 
 | Scenario | Input | What must hold |
 | --- | --- | --- |
 | `as-is` | the sample itself | video stream bit-identical; same audio streams, rates, channels, tags; output decodes cleanly; audio start and end unchanged; voice lines up at 5 probe points across the file with no drift; the voice is kept (signal-to-error ≥ 15 dB) |
 | `with-music` | the sample with deterministic synthetic music (chords, bass, drums) mixed in at the voice's loudness | same structure and sync checks against what the tool was given; against the **clean original**: the voice comes back (≥ 8 dB signal-to-error) and the error left is ≥ 9 dB below the injected music |
+
+| `with-beeps` | the with-music mix plus a 1 kHz, 0.4 s beep every 20 s, processed **with no beep option** | the same structure and sync checks; the tool announces the timer by itself; every beep is back (energy near 1 kHz at least 30 % of the mix's in each beep window); the music is still removed outside the beeps (same thresholds as with-music) |
 
 The with-music scenario exists because the sample itself holds almost no music (removing it changes the audio by only
 −37 dB), so on its own it cannot prove that music is removed. Mixing in music of known content gives a ground truth.

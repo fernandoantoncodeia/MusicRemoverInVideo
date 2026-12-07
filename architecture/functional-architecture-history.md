@@ -44,3 +44,18 @@ when an NVIDIA card is present.
 The sample `sample/10_Min_Bis and Tris.mp4` is the key test asset. Every regression run transforms it with the real
 engine and compares original against transformed. Because the sample holds almost no music, a second scenario mixes in
 music of known content and compares against the clean original.
+
+### 2026-12-07 — Opt-in `--keep-beeps` restores timer beeps
+
+Demucs removes timer beeps because they are not voices, which erases the set start/end cues in workout videos (some
+contain only music and beeps). Restoring them is opt-in (`--keep-beeps`), restores only near-pure tones that recur at
+one pitch and that the separation removed, and brings back only the narrow band around the pitch, during the beep,
+so the music stays out. Other cue sounds and a manual pitch option are out of scope. Change: `add-keep-beeps`.
+
+### 2026-12-07 — Beeps are judged per video: automatic when clear, a warning when unsure
+
+Revises the entry above: instead of off-by-default, each video's original audio is assessed before separation. A clear
+timer pattern (at least 5 loud, long beeps at one pitch, mostly on a regular time grid) turns beep keeping on by
+itself; weak signs leave it off and add a warning at the end of the run naming the file; `--keep-beeps` forces it on
+and `--no-keep-beeps` forces it off (both together are a usage error). A clear-pattern video therefore now differs from
+what earlier versions produced. Change: `add-keep-beeps`.

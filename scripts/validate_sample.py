@@ -11,6 +11,9 @@ Two scenarios, both on the real sample and a real Demucs:
   with-music  Synthetic music is mixed into the sample's audio at the level of the voice. The transformed video is
               compared with the CLEAN original: the voice must come back, the music must be gone, no drift.
 
+  with-beeps  Music and a regular timer beep (1 kHz, 0.4 s, every 20 s) are mixed in; the tool runs with no beep option, so
+              it must notice the timer by itself. Every beep must come back, the music must still be gone, sync holds.
+
 Exit status 0 when every check passes. Needs ffmpeg/ffprobe, numpy and a working Demucs
 (set VOCALS_ONLY_DEMUCS_CMD, or run with the Python that has Demucs installed).
 """
@@ -54,6 +57,8 @@ MIN_VOICE_SNR_DB = 15.0  # as-is: the output must equal the original voice to wi
 MIN_VOICE_SNR_WITH_MUSIC_DB = 8.0  # with-music: output vs clean voice
 MIN_MUSIC_ATTENUATION_DB = 9.0  # with-music: injected music energy over ALL the error left in the output (a lower bound
 #                                 on the real attenuation: it also counts voice distortion and AAC noise)
+BEEP_HZ, BEEP_SECONDS, BEEP_PERIOD, BEEP_FIRST, BEEP_LEVEL = 1000.0, 0.4, 20.0, 10.0, 0.3
+MIN_BEEP_RETURN = 0.3  # energy near the beep pitch in the output, as a share of the mix's, in every beep window
 MUSIC_LEVEL_DB = 0.0  # injected music RMS relative to the voice RMS
 
 
@@ -245,7 +250,7 @@ def delayed(x: np.ndarray, d: int) -> np.ndarray:
     return y
 
 
-def check_music_gone(clean: Path, mixed: Path, out: Path) -> List[Check]:
+def check_music_gone(clean: Path, mixed: Path, out: Path, ignore=()) -> List[Check]:
     """With-music scenario: against the clean original, the voice returns and the injected music does not.
 
     The mixed video was re-encoded by ffmpeg, which shifts its audio by a few ms against the original; that shift
@@ -255,7 +260,10 @@ def check_music_gone(clean: Path, mixed: Path, out: Path) -> List[Check]:
     xc, xo = aligned_pair(clean, out)
     _, xm = aligned_pair(clean, mixed)
     n = min(len(xc), len(xo), len(xm))
-    xc, xo, xm = xc[:n], xo[:n], xm[:n]
+    xc, xo, xm = xc[:n].copy(), xo[:n].copy(), xm[:n].copy()
+    for a, b in ignore:  # windows that hold something else on purpose (restored beeps)
+        for x in (xc, xo, xm):
+            x[int(a * RATE): int(b * RATE)] = 0
     fixture_lag = sample_lag(xc, xm)
     xc = delayed(xc, -fixture_lag)
     music = energy_db(xm - xc)
@@ -318,8 +326,25 @@ def make_music(path: Path, seconds: float, rate: int = 44100) -> None:
         w.writeframes(pcm.tobytes())
 
 
-def make_mixed_video(sample: Path, dst: Path, workdir: Path) -> None:
-    """The sample with synthetic music mixed into its audio at MUSIC_LEVEL_DB relative to the voice (video copied)."""
+def beep_times(seconds: float) -> List[float]:
+    return [float(t) for t in np.arange(BEEP_FIRST, seconds - 1.0, BEEP_PERIOD)]
+
+
+def make_beeps(path: Path, seconds: float, rate: int = 44100) -> None:
+    import wave
+    x = np.zeros(int(seconds * rate))
+    for t0 in beep_times(seconds):
+        a = int(t0 * rate)
+        tt = np.arange(int(BEEP_SECONDS * rate)) / rate
+        x[a:a + len(tt)] += BEEP_LEVEL * np.sin(2 * np.pi * BEEP_HZ * tt)
+    pcm = np.repeat((x * 32767).astype("<i2")[:, None], 2, axis=1)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
+
+
+def make_mixed_video(sample: Path, dst: Path, workdir: Path, with_beeps: bool = False) -> None:
+    """The sample with synthetic music (and optionally timer beeps) mixed into its audio (video copied)."""
     info = probe(sample).audio[0]
     seconds = (info.duration or 0) + 2
     music = workdir / "music.wav"
@@ -329,8 +354,15 @@ def make_mixed_video(sample: Path, dst: Path, workdir: Path) -> None:
     xm = np.frombuffer(_run(["ffmpeg", "-nostdin", "-v", "error", "-i", music, "-ac", "1", "-ar", RATE, "-f", "f32le", "-"]).stdout, dtype=np.float32)
     music_rms = float(np.sqrt((xm.astype(np.float64) ** 2).mean()))
     gain = voice_rms / music_rms * 10 ** (MUSIC_LEVEL_DB / 20)
-    proc = _run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", sample, "-i", music, "-filter_complex",
-                 f"[1:a]volume={gain:.6f}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]",
+    inputs = ["-i", sample, "-i", music]
+    graph = f"[1:a]volume={gain:.6f}[m];[0:a][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]"
+    if with_beeps:
+        beeps_wav = workdir / "beeps.wav"
+        make_beeps(beeps_wav, seconds, info.sample_rate or 44100)
+        inputs += ["-i", beeps_wav]
+        graph = (f"[1:a]volume={gain:.6f}[m];[0:a][m][2:a]amix=inputs=3:duration=first:normalize=0,"
+                 f"alimiter=limit=0.95[a]")
+    proc = _run(["ffmpeg", "-nostdin", "-v", "error", "-y", *inputs, "-filter_complex", graph,
                  "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-map_metadata", "0", dst],
                 text=True)
     if proc.returncode:
@@ -347,6 +379,26 @@ def run_tool(src: Path, out: Path, demucs_cmd: Optional[str], device: str) -> fl
     if code != 0:
         raise SystemExit(f"vocals-only exited with status {code}")
     return time.time() - t0
+
+
+def band_energy(x: np.ndarray, hz: float, half_width: float = 100.0) -> float:
+    spec = np.abs(np.fft.rfft(x.astype(np.float64))) ** 2
+    freqs = np.fft.rfftfreq(len(x), 1 / RATE)
+    return float(spec[np.abs(freqs - hz) <= half_width].sum())
+
+
+def check_beeps_back(mixed: Path, out: Path) -> List[Check]:
+    xm = decode_mono(mixed, probe(mixed).audio[0].start_time)
+    xo = decode_mono(out, probe(out).audio[0].start_time)
+    seconds = len(xm) / RATE
+    ratios = []
+    for t0 in beep_times(seconds):
+        a, b = int((t0 + 0.05) * RATE), int((t0 + BEEP_SECONDS - 0.05) * RATE)
+        ratios.append(band_energy(xo[a:b], BEEP_HZ) / max(band_energy(xm[a:b], BEEP_HZ), 1e-12))
+    return [Check("every timer beep is back in the output", bool(ratios) and min(ratios) >= MIN_BEEP_RETURN,
+                  f"{len(ratios)} beeps; energy near {BEEP_HZ:.0f} Hz vs the mix: worst {min(ratios):.2f}, "
+                  f"median {sorted(ratios)[len(ratios) // 2]:.2f} (need {MIN_BEEP_RETURN})" if ratios else "no beeps",
+                  {"worst_beep_ratio": min(ratios) if ratios else 0.0})]
 
 
 def structural_and_sync(reference: Path, source_of_video: Path, out: Path) -> List[Check]:
@@ -367,6 +419,18 @@ def scenario_with_music(sample: Path, work: Path, demucs_cmd, device):
     # structure and sync: the tool must preserve what it was given (the mixed file); voice and music: judged
     # against the CLEAN original.
     checks = structural_and_sync(mixed, mixed, out) + check_music_gone(sample, mixed, out)
+    return secs, checks
+
+
+def scenario_with_beeps(sample: Path, work: Path, demucs_cmd, device):
+    mixed = work / "with-beeps.mp4"
+    make_mixed_video(sample, mixed, work, with_beeps=True)
+    out = work / "with-beeps-vocals.mp4"
+    secs = run_tool(mixed, out, demucs_cmd, device)  # no beep option: the tool must notice the timer itself
+    seconds = probe(mixed).audio[0].duration or 0
+    ignore = [(t, t + BEEP_SECONDS + 0.1) for t in beep_times(seconds)]
+    checks = (structural_and_sync(mixed, mixed, out) + check_beeps_back(mixed, out)
+              + check_music_gone(sample, mixed, out, ignore))
     return secs, checks
 
 
@@ -391,7 +455,8 @@ def main(argv=None) -> int:
         _run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", args.sample, "-t", args.excerpt, "-c", "copy", sample])
 
     report, ok = {}, True
-    for name, scenario in (("as-is", scenario_as_is), ("with-music", scenario_with_music)):
+    for name, scenario in (("as-is", scenario_as_is), ("with-music", scenario_with_music),
+                           ("with-beeps", scenario_with_beeps)):
         print(f"\n== {name} ==")
         secs, checks = scenario(sample, work, args.demucs_cmd, args.device)
         width = max(len(c.name) for c in checks)
