@@ -139,15 +139,17 @@ def detect_device(demucs: DemucsCommand) -> str:
 class Tools:
     ffmpeg: str
     ffprobe: str
-    demucs: DemucsCommand
+    demucs: Optional[DemucsCommand]
     device: str = "cpu"
     notes: List[str] = field(default_factory=list)
 
 
-def check_dependencies(demucs_cmd: Optional[str], device: str) -> Tools:
-    """Verify every external dependency before any file is touched."""
+def check_dependencies(demucs_cmd: Optional[str], device: str, need_demucs: bool = True) -> Tools:
+    """Verify every external dependency before any file is touched (no Demucs when nothing is separated)."""
     ffmpeg = ffmpeg_executable()
     ffprobe = ffprobe_executable()
+    if not need_demucs:
+        return Tools(ffmpeg=ffmpeg, ffprobe=ffprobe, demucs=None, device="cpu")
     demucs = resolve_demucs(demucs_cmd)
     chosen = detect_device(demucs) if device == "auto" else device
     notes: List[str] = []

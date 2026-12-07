@@ -59,3 +59,17 @@ timer pattern (at least 5 loud, long beeps at one pitch, mostly on a regular tim
 itself; weak signs leave it off and add a warning at the end of the run naming the file; `--keep-beeps` forces it on
 and `--no-keep-beeps` forces it off (both together are a usage error). A clear-pattern video therefore now differs from
 what earlier versions produced. Change: `add-keep-beeps`.
+
+### 2026-12-07 — `--only-beeps`: a video whose only sound is its timer beeps
+
+For users who want just the set start/end cues to play over their own music. The result keeps the picture and holds only
+the beeps (silence elsewhere), named `<name>-beeps<ext>`. It restores every beep-like pitch (the explicit request
+replaces the clear/weak judgement), needs no separation engine, and a video with no beeps is skipped instead of
+producing a silent video. It cannot be combined with `--keep-beeps` / `--no-keep-beeps`. Change: `add-only-beeps-mode`.
+
+### 2026-12-07 — `--only-beeps` keeps the clear timer's pitch alone when there is one
+
+Revises the entry above: keeping every beep-like pitch always let stray tones from voice and music into the result
+(517 and 603 Hz beside an injected 991 Hz timer in the full sample), so it was not silent outside the beeps. With a
+clear timer only its pitch is kept; with none, every beep-like pitch is, so weak signs are still honoured. Change:
+`add-only-beeps-mode`.

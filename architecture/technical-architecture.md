@@ -64,6 +64,10 @@ flowchart TB
    also needs 5 of them on one 5-120 s grid and at least 40 % of the pitch) whose band energy in the vocals is at least 10 dB below the original's,
    and adds the original band-passed to pitch +/- 60 Hz with 10 ms fades. Analysis reads about 60 s at a time; numpy
    is imported only here; `cli.py` checks it up front for `--keep-beeps` (exit 2) and in auto mode skips the assessment with one warning.
+   With `--only-beeps` the separation is replaced by a silent WAV of the original's exact length into which every
+   beep-like pitch of the assessment (or only the clear one) is restored (vocals test off); Demucs and the device are not resolved, and a file
+   whose streams have no beep is skipped before anything is written. With a clear verdict only the clear pitch is
+   restored, otherwise every beep-like pitch.
 4. **Mux** with ffmpeg: video, subtitles and attachments copied, vocals encoded with the container's audio encoder
    (`codecs.py`), original start offset applied with `-itsoffset`, tags and default flag restored, metadata and
    chapters from the original. Written to `<name>-vocals.partial<ext>`; if subtitles cannot be kept in the container the
@@ -84,7 +88,7 @@ the check compares start and end positions rather than raw durations.
 ## Output naming and discovery
 
 Pure functions in `discovery.py` (`derive_output`, `plan_jobs`) are shared by the dry run and the real run, so both
-always agree. Own outputs are recognised by a `-vocals` (or `-vocals.partial`) stem suffix.
+always agree. Own outputs are recognised by a `-vocals` or `-beeps` (or `.partial`) stem suffix.
 
 ## Testing
 

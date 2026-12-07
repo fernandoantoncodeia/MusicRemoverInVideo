@@ -19,7 +19,8 @@ For every video it is given the tool:
    *everything else* (music, effects, noise);
 3. discards everything except the vocals, but keeps **timer beeps** (the cues that mark the start and end of a set in
    workout videos): it checks each video for them and puts them back, without the music around them (see
-   [USAGE.md](USAGE.md#timer-beeps));
+   [USAGE.md](USAGE.md#timer-beeps)); with `--only-beeps` it keeps *only* the beeps, with no separation engine
+   needed;
 4. writes a **new** video with the **original picture, copied bit for bit** (no re-encoding, no quality loss) and the
    vocals as sound.
 

@@ -185,3 +185,32 @@ def test_wav_with_extra_chunks_is_read_correctly(tmp_path):
     padded = tmp_path / "padded.wav"
     padded.write_bytes(raw[:12] + extra + raw[12:])
     assert (B._open(padded) == B._open(plain)).all()
+
+
+def test_restore_onto_silence_without_the_vocals_test(tmp_path):
+    x, starts = timer()
+    original = write_wav(tmp_path / "o.wav", x)
+    base = tmp_path / "b.wav"
+    B.write_silence(base, len(x))
+    assert len(B._open(base)) == len(x) and not B._open(base).any()
+    report = B.restore(original, base, B.assess_wav(original).beeps, check_vocals=False)
+    y = B._open(base).astype(np.int32)
+    assert len(report.restored) == len(starts) and len(y) == len(x)
+    loud = np.flatnonzero(np.abs(y[:, 0]) > 500) / RATE
+    assert all(any(s - 0.1 <= t <= s + 0.5 for s in starts) for t in loud)  # silent outside the beeps
+    for s in starts:  # and each beep is there
+        assert np.abs(y[int((s + 0.1) * RATE): int((s + 0.3) * RATE), 0]).max() > 2000
+
+
+def test_write_silence_has_the_exact_length(tmp_path):
+    B.write_silence(tmp_path / "s.wav", 300001)
+    with wave.open(str(tmp_path / "s.wav")) as w:
+        assert (w.getnframes(), w.getnchannels(), w.getframerate(), w.getsampwidth()) == (300001, 2, RATE, 2)
+
+
+def test_beeps_results_are_recognised_as_own_outputs_and_named(tmp_path):
+    from vocals_only.discovery import BEEPS_SUFFIX, derive_output, is_output_name, is_video
+    assert is_output_name(Path("a-beeps.mp4")) and is_output_name(Path("a-beeps.partial.mp4"))
+    assert not is_video(Path("a-beeps.mp4")) and is_video(Path("a.mp4"))
+    assert derive_output(Path("D:/v/a.mp4"), None, None, None, BEEPS_SUFFIX) == Path("D:/v/a-beeps.mp4")
+    assert derive_output(Path("D:/v/a.mp4"), None, None, None) == Path("D:/v/a-vocals.mp4")

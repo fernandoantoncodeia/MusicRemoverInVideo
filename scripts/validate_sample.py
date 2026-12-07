@@ -14,6 +14,9 @@ Two scenarios, both on the real sample and a real Demucs:
   with-beeps  Music and a regular timer beep (1 kHz, 0.4 s, every 20 s) are mixed in; the tool runs with no beep option, so
               it must notice the timer by itself. Every beep must come back, the music must still be gone, sync holds.
 
+  only-beeps  The with-beeps mix goes through `--only-beeps` (no Demucs): the output must hold the beeps and, outside
+              them, nothing: everything else at least 40 dB below the voice. Structure and sync as above.
+
 Exit status 0 when every check passes. Needs ffmpeg/ffprobe, numpy and a working Demucs
 (set VOCALS_ONLY_DEMUCS_CMD, or run with the Python that has Demucs installed).
 """
@@ -58,6 +61,7 @@ MIN_VOICE_SNR_WITH_MUSIC_DB = 8.0  # with-music: output vs clean voice
 MIN_MUSIC_ATTENUATION_DB = 9.0  # with-music: injected music energy over ALL the error left in the output (a lower bound
 #                                 on the real attenuation: it also counts voice distortion and AAC noise)
 BEEP_HZ, BEEP_SECONDS, BEEP_PERIOD, BEEP_FIRST, BEEP_LEVEL = 1000.0, 0.4, 20.0, 10.0, 0.3
+MAX_OUTSIDE_BEEPS_DB = -40.0  # only-beeps: energy outside the beep windows, relative to the voice
 MIN_BEEP_RETURN = 0.3  # energy near the beep pitch in the output, as a share of the mix's, in every beep window
 MUSIC_LEVEL_DB = 0.0  # injected music RMS relative to the voice RMS
 
@@ -369,9 +373,9 @@ def make_mixed_video(sample: Path, dst: Path, workdir: Path, with_beeps: bool = 
         raise SystemExit(f"could not build the with-music video: {proc.stderr[-400:]}")
 
 
-def run_tool(src: Path, out: Path, demucs_cmd: Optional[str], device: str) -> float:
+def run_tool(src: Path, out: Path, demucs_cmd: Optional[str], device: str, extra=()) -> float:
     """Run the real CLI on one file; returns wall-clock seconds."""
-    args = [str(src), "--output-file", str(out), "--overwrite", "--device", device]
+    args = [str(src), "--output-file", str(out), "--overwrite", "--device", device, *extra]
     if demucs_cmd:
         args += ["--demucs-cmd", demucs_cmd]
     t0 = time.time()
@@ -434,6 +438,34 @@ def scenario_with_beeps(sample: Path, work: Path, demucs_cmd, device):
     return secs, checks
 
 
+def check_only_beeps_silence(clean: Path, out: Path) -> List[Check]:
+    xc, xo = aligned_pair(clean, out)
+    n = min(len(xc), len(xo))
+    xo = xo[:n].copy()
+    for t0 in beep_times(n / RATE):
+        xo[int((t0 - 0.1) * RATE): int((t0 + BEEP_SECONDS + 0.2) * RATE)] = 0
+    rel = energy_db(xo) - energy_db(xc[:n])
+    return [Check("nothing but the beeps is left", rel <= MAX_OUTSIDE_BEEPS_DB,
+                  f"energy outside the beeps is {rel:.1f} dB re the voice (need at most {MAX_OUTSIDE_BEEPS_DB:.0f})",
+                  {"outside_beeps_db": rel})]
+
+
+def scenario_only_beeps(sample: Path, work: Path, demucs_cmd, device):
+    mixed = work / "with-beeps.mp4"
+    if not mixed.exists():
+        make_mixed_video(sample, mixed, work, with_beeps=True)
+    out = work / "only-beeps.mp4"
+    secs = run_tool(mixed, out, demucs_cmd, device, extra=("--only-beeps",))
+    checks = (structural_and_sync_no_voice(mixed, out) + check_beeps_back(mixed, out)
+              + check_only_beeps_silence(sample, out))
+    return secs, checks
+
+
+def structural_and_sync_no_voice(source: Path, out: Path) -> List[Check]:
+    """Structure, integrity and the audio start/end positions (there is no voice to line up in a beeps-only result)."""
+    return check_structure(source, out) + [check_integrity(out)] + check_sync(source, out, None)[:1]
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sample", type=Path, default=DEFAULT_SAMPLE)
@@ -456,7 +488,7 @@ def main(argv=None) -> int:
 
     report, ok = {}, True
     for name, scenario in (("as-is", scenario_as_is), ("with-music", scenario_with_music),
-                           ("with-beeps", scenario_with_beeps)):
+                           ("with-beeps", scenario_with_beeps), ("only-beeps", scenario_only_beeps)):
         print(f"\n== {name} ==")
         secs, checks = scenario(sample, work, args.demucs_cmd, args.device)
         width = max(len(c.name) for c in checks)

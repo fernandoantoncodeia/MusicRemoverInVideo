@@ -129,6 +129,7 @@ can be deleted to reclaim 80 MB.
 | `ffmpeg not found` | Install ffmpeg and open a **new** terminal; or set `VOCALS_ONLY_FFMPEG` to its full path |
 | `Demucs not found` | `pip install ".[separation]"` from the checkout, or point to it with `--demucs-cmd` |
 | `Demucs ... failed its self-check: ... No module named 'numpy'` | Demucs needs numpy but does not declare it: `pip install numpy` (the `[separation]` extra includes it) |
+| `--only-beeps needs numpy` | Same fix: `pip install numpy`. This mode needs ffmpeg and numpy only, not Demucs |
 | `--keep-beeps needs numpy` | `pip install numpy` (the `[separation]` extra includes it). Without it the automatic beep check is skipped |
 | `Could not load this library: ...torchaudio.pyd` | `torch` and `torchaudio` come from different builds. Reinstall both from the same index (see [Using the GPU](#using-the-gpu)) |
 | Prints `device cpu` and a note about an NVIDIA GPU | PyTorch is the CPU build. Install the CUDA build (see above) |

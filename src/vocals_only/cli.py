@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from . import __version__, beeps
-from .discovery import Job, plan_jobs
+from .discovery import BEEPS_SUFFIX, SUFFIX, Job, plan_jobs
 from .errors import OutputConflict, ProcessingError, UsageError, VocalsOnlyError
 from .pipeline import BeepWarning, Options, process_file
 from .tools import Tools, check_dependencies
@@ -36,6 +36,9 @@ examples:
   vocals-only D:\\Training -r -o D:\\Clean        results under D:\\Clean, same folder layout, names get -vocals
   vocals-only lesson.mp4 --output-file D:\\Clean\\lesson.mp4     choose the exact output path (one file only)
   vocals-only D:\\Training -r --dry-run         only list what would be done
+  vocals-only timer.mkv --keep-beeps            keep the timer beeps (set start/end cues) even if not sure
+  vocals-only D:\\Training --no-keep-beeps       never keep beeps (also skips the beep check)
+  vocals-only timer.mkv --only-beeps            timer-beeps.mkv: only the beeps, no voice or music (no Demucs)
 
 video files are recognised by extension: mp4 mkv mov avi webm m4v wmv flv ts (any letter case).
 Files that end in -vocals (this tool's own results) are never processed again.
@@ -129,6 +132,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-keep-beeps", action="store_true",
         help="never keep beeps, and skip the check",
     )
+    mode.add_argument(
+        "--only-beeps", action="store_true",
+        help="write videos whose only sound is the timer beeps (no voice, no music), named <name>-beeps<ext>. "
+        "Needs no Demucs or GPU (--model, --device, --segment-minutes and --demucs-cmd are ignored), only ffmpeg "
+        "and numpy. A video without beeps is skipped",
+    )
     p.add_argument("-V", "--version", action="version", version=f"vocals-only {__version__}")
     return p
 
@@ -168,7 +177,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.segment_minutes <= 0:
             raise UsageError("--segment-minutes must be positive")
-        jobs = plan_jobs(args.path, args.recursive, args.output_dir, args.output_file)
+        jobs = plan_jobs(args.path, args.recursive, args.output_dir, args.output_file,
+                         BEEPS_SUFFIX if args.only_beeps else SUFFIX)
     except OutputConflict as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -186,12 +196,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         _say(f"{len(jobs)} file(s) would be processed.")
         return EXIT_OK
 
+    if args.only_beeps and not beeps.available():
+        print("error: --only-beeps needs numpy, which is not installed (pip install numpy, "
+              "or pip install \".[separation]\")", file=sys.stderr)
+        return EXIT_USAGE
     try:
-        tools = check_dependencies(args.demucs_cmd, args.device)
+        tools = check_dependencies(args.demucs_cmd, args.device, need_demucs=not args.only_beeps)
     except VocalsOnlyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    _say(f"Demucs {tools.demucs.version or '(version unknown)'}, model {args.model}, device {tools.device}")
+    if args.only_beeps:
+        _say("Beeps only: no separation engine is used")
+    else:
+        _say(f"Demucs {tools.demucs.version or '(version unknown)'}, model {args.model}, device {tools.device}")
     for note in tools.notes:
         _say(f"note: {note}")
 
@@ -200,9 +217,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("error: --keep-beeps needs numpy, which is not installed (pip install numpy, "
               "or pip install \".[separation]\")", file=sys.stderr)
         return EXIT_USAGE
-    if keep is None and not beeps.available():
+    if keep is None and not args.only_beeps and not beeps.available():
         _say("note: numpy is not installed, so timer beeps are not looked for (pip install numpy to enable it)")
-    opts = Options(model=args.model, segment_minutes=args.segment_minutes, overwrite=args.overwrite, keep_beeps=keep)
+    opts = Options(model=args.model, segment_minutes=args.segment_minutes, overwrite=args.overwrite, keep_beeps=keep,
+                   only_beeps=args.only_beeps)
     warnings: List[BeepWarning] = []
     try:
         done, skipped, failures = _run_jobs(jobs, tools, opts, warnings)

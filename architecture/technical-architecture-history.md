@@ -97,3 +97,10 @@ pitch's tones, weak otherwise. Real timers had 14-61 tones on the grid; other pi
 MKV declares no audio length, only a rounded DURATION tag ending on a packet boundary (23 ms too long on a real file, which with the
 19 ms of the original made two files fail at 41-42 ms). The check now decodes each written audio stream to learn where it
 ends, minus the stream's start offset. Change: `fix-sync-check-decoded-output`.
+
+### 2026-12-07 — Beeps-only path: silent base plus the same restore, no Demucs
+
+The mode writes an all-zero WAV of the original's exact length and restores beeps into it with the vocals test switched
+off, so alignment, `finalize_wav`, the mux and the sync verification are shared with the vocals path. Dependency
+checking skips Demucs and the device; output naming takes a per-mode suffix and own-output recognition accepts both
+`-vocals` and `-beeps`. Change: `add-only-beeps-mode`.

@@ -263,8 +263,27 @@ def _band_energy(np, x, rate: int, pitch: float) -> float:
     return float(spectrum[np.abs(freqs - pitch) <= BAND_HZ].sum())
 
 
-def restore(original: Path, vocals: Path, beeps: Sequence[Beep]) -> RestoreReport:
-    """Add each beep's narrow band from the original to the vocals (in place); skip what the vocals already hold."""
+def write_silence(path: Path, frames: int) -> None:
+    """An all-zero 44.1 kHz stereo 16-bit WAV of exactly ``frames`` frames (the base of a beeps-only stream)."""
+    import wave
+
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        left = frames
+        while left > 0:
+            n = min(left, 1 << 18)
+            w.writeframes(b"\x00" * 4 * n)
+            left -= n
+
+
+def restore(original: Path, vocals: Path, beeps: Sequence[Beep], check_vocals: bool = True) -> RestoreReport:
+    """Add each beep's narrow band from the original to the vocals (in place).
+
+    With ``check_vocals`` (the default) a beep whose band the vocals already hold is skipped; a beeps-only base is
+    silent, so that test is off there.
+    """
     np = require_numpy()
     src = _open(original)
     dst = _open(vocals, writable=True)
@@ -281,7 +300,7 @@ def restore(original: Path, vocals: Path, beeps: Sequence[Beep]) -> RestoreRepor
         mono_o = src[a:b].astype(np.float64).mean(axis=1)
         mono_v = dst[a:b].astype(np.float64).mean(axis=1)
         e_o, e_v = _band_energy(np, mono_o, RATE, beep.pitch), _band_energy(np, mono_v, RATE, beep.pitch)
-        if e_o <= 0 or e_v > e_o * 10 ** (-VOCALS_DROP_DB / 10):
+        if e_o <= 0 or (check_vocals and e_v > e_o * 10 ** (-VOCALS_DROP_DB / 10)):
             report.rejected += 1
             continue
         w0, w1 = max(0, a - ctx), min(total, b + ctx)

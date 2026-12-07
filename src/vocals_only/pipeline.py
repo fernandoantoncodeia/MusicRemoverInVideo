@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from . import beeps
 from .codecs import audio_encoder, faststart_args
@@ -35,6 +35,8 @@ class Options:
     overwrite: bool = False
     #: Beep keeping: None = judge each stream and keep on a clear pattern, True = always, False = never.
     keep_beeps: Optional[bool] = None
+    #: Write only the timer beeps (no vocals, no separation).
+    only_beeps: bool = False
 
 
 @dataclass
@@ -257,6 +259,25 @@ def _beep_plan(wav: Path, opts: Options, source: Path, label: str, log: Log,
     return None
 
 
+def _beeps_only_stream(tools: Tools, wav: Path, stream: AudioStream, total: int, workdir: Path, label: str,
+                       log: Log) -> Tuple[Path, bool]:
+    """The stream's final WAV holding only its beeps (silence elsewhere), and whether it has any."""
+    found = beeps.assess_wav(wav)
+    base = workdir / f"{label}-beeps-44k.wav"
+    beeps.write_silence(base, total)
+    # a clear timer is the beep; stray beep-like pitches (voice, music) are kept only when there is no clear timer
+    wanted = found.beeps if found.verdict == beeps.CLEAR else found.recurring
+    kept = beeps.restore(wav, base, wanted, check_vocals=False).restored if wanted else []
+    if kept:
+        log(f"audio stream {stream.position + 1}: kept {len(kept)} beeps at {beeps.RestoreReport(kept).pitch:.0f} Hz")
+    else:
+        log(f"audio stream {stream.position + 1}: no timer beeps found")
+    final = workdir / f"{label}-final.wav"
+    finalize_wav(tools, base, stream, total, final)
+    base.unlink()
+    return final, bool(kept)
+
+
 def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: Log,
                  beep_warnings: Optional[List[BeepWarning]] = None) -> str:
     """Process one video. Returns ``"done"`` or ``"skipped"``; raises ProcessingError on failure.
@@ -281,12 +302,19 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
         _scratch_check(info, workdir)
         finals: List[Path] = []
         decoded: List[float] = []
+        any_beeps = False
         for stream in info.audio:
             label = f"a{stream.position}"
             log(f"extracting audio stream {stream.position + 1}/{len(info.audio)}")
             wav = workdir / f"{label}.wav"
             total = extract_wav(tools, source, stream, wav)
             decoded.append(total / RATE)
+            if opts.only_beeps:
+                final, has_beeps = _beeps_only_stream(tools, wav, stream, total, workdir, label, log)
+                wav.unlink()
+                any_beeps = any_beeps or has_beeps
+                finals.append(final)
+                continue
             plan = _beep_plan(wav, opts, source, f"audio stream {stream.position + 1}", log, beep_warnings)
             vocals = separate_stream(tools, opts, wav, total, workdir, log, label)
             if plan:
@@ -300,6 +328,9 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
             finalize_wav(tools, vocals, stream, total, final)
             vocals.unlink()
             finals.append(final)
+        if opts.only_beeps and not any_beeps:
+            log("skipped: no timer beeps found")
+            return "skipped"
         log("writing output video")
         mux(tools, source, info, finals, partial, log)
         made = probe(tools.ffprobe, partial)

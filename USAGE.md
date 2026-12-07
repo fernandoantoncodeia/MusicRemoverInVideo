@@ -46,6 +46,7 @@ it. A result that would be the original file itself is refused.
 | `--segment-minutes N` | separate audio longer than `N` minutes (default 30) in equal pieces; lower it if memory runs out |
 | `--keep-beeps` | always put timer beeps back, even when the check is not sure (see [Timer beeps](#timer-beeps)) |
 | `--no-keep-beeps` | never keep beeps and skip the check |
+| `--only-beeps` | write videos whose only sound is the timer beeps (`<name>-beeps<ext>`); needs no Demucs or GPU (see [Timer beeps](#timer-beeps)) |
 | `--demucs-cmd CMD` | how to start Demucs when not found automatically |
 | `-V`, `--version` | print the version |
 | `-h`, `--help` | print the help |
@@ -119,6 +120,11 @@ Voices are never duplicated, and length and sync are unchanged.
   warned about, together with `--overwrite`). It needs numpy and stops with exit status 2 without it.
 - `--no-keep-beeps` turns the whole check off. Giving both is an error.
 - Without numpy and without either option the check is skipped, with one note.
+- `--only-beeps` writes `<name>-beeps<ext>`: the original picture and, as sound, only the beeps (silence elsewhere: no
+  voice, no music). It keeps every beep-like tone it finds, so check the reported count and pitch. It does not use
+  Demucs, the GPU or `--model`/`--device`/`--segment-minutes`/`--demucs-cmd`, and a 12-minute video takes seconds. A
+  video without beeps is skipped with a message and no file is written. It cannot be combined with `--keep-beeps` or
+  `--no-keep-beeps`.
 - The warning never changes the exit status.
 
 ```

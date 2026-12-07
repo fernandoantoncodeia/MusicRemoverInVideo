@@ -13,12 +13,14 @@ files, existing outputs, failures and Ctrl-C leaving nothing behind, a bad file 
 `tests/test_beeps.py` (synthetic audio: regular timers at several pitches and levels give a clear verdict, odd tones
 are weak, music, voice-like harmonics, clicks and lone tones are none, restoration touches only the beep band, with
 faded edges and unchanged length) and `tests/test_beeps_e2e.py` (the pipeline and command line with a Demucs stand-in
-that removes the tone: automatic keeping, the end-of-run warning, both flags, missing numpy).
+that removes the tone: automatic keeping, the end-of-run warning, both flags, missing numpy; and `--only-beeps` with no
+separation engine at all: only the beeps remain, a video without beeps is skipped, `-beeps` naming and reruns, option
+conflicts).
 
 ## 2. Real validation on the sample video (about 90 s on a GPU)
 
 `scripts/validate_sample.py`, run by `tests/test_sample_validation.py`. It runs the **real tool with a real Demucs**
-on `sample/10_Min_Bis and Tris.mp4` and compares the **original** with the **transformed** video, in three scenarios:
+on `sample/10_Min_Bis and Tris.mp4` and compares the **original** with the **transformed** video, in four scenarios:
 
 | Scenario | Input | What must hold |
 | --- | --- | --- |
@@ -26,6 +28,8 @@ on `sample/10_Min_Bis and Tris.mp4` and compares the **original** with the **tra
 | `with-music` | the sample with deterministic synthetic music (chords, bass, drums) mixed in at the voice's loudness | same structure and sync checks against what the tool was given; against the **clean original**: the voice comes back (≥ 8 dB signal-to-error) and the error left is ≥ 9 dB below the injected music |
 
 | `with-beeps` | the with-music mix plus a 1 kHz, 0.4 s beep every 20 s, processed **with no beep option** | the same structure and sync checks; the tool announces the timer by itself; every beep is back (energy near 1 kHz at least 30 % of the mix's in each beep window); the music is still removed outside the beeps (same thresholds as with-music) |
+
+| `only-beeps` | the with-beeps mix through `--only-beeps` (no Demucs) | the same structure checks and audio start/end; every beep is back; everything outside the beeps at least 40 dB below the voice (measured −156 dB: true silence) |
 
 The with-music scenario exists because the sample itself holds almost no music (removing it changes the audio by only
 −37 dB), so on its own it cannot prove that music is removed. Mixing in music of known content gives a ground truth.

@@ -13,6 +13,8 @@ flowchart LR
     Assess -.->|"clear, or --keep-beeps"| Beeps[Restore timer beeps]
     Beeps -.-> Process
     Assess -.->|weak signs| Report
+    Assess -.->|"--only-beeps"| BeepsOnly[Write beeps-only video]
+    BeepsOnly -.-> Results
     Process -->|vocals-only video| Results[(Result videos)]
     Process -->|per-file status| Report[Progress and summary]
     Report --> User
@@ -33,13 +35,13 @@ command-line program for Windows and macOS; it has no interface other than its c
 - The input is one path: a video file, a folder, or a folder with `--recursive`.
 - A folder yields the videos directly inside it; recursion adds every nested subfolder.
 - Videos are recognised by extension (mp4, mkv, mov, avi, webm, m4v, wmv, flv, ts), case-insensitively.
-- The tool's own results (names ending in `-vocals`, also while being written) are never selected, so a command can be
+- The tool's own results (names ending in `-vocals` or `-beeps`, also while being written) are never selected, so a command can be
   repeated safely.
 - A path that does not exist, or a single file that is not a video, is refused before any work.
 
 ### Planning results
 
-- Every result is named `<name>-vocals<ext>`, in the original's container.
+- Every result is named `<name>-vocals<ext>` (`<name>-beeps<ext>` with `--only-beeps`), in the original's container.
 - By default it sits beside its original. `--output-dir` puts it under another folder, reproducing the subfolder
   layout of the input folder. `--output-file` names the exact result for a single input file and is the only case
   where no `-vocals` is added; it is refused together with a folder.
@@ -72,6 +74,15 @@ command-line program for Windows and macOS; it has no interface other than its c
   restored into its vocals, only the narrow band around the pitch and only while it sounds, with faded edges, so the
   music around it stays out. Voices are never duplicated.
 - The run states how many beeps were kept and at which pitch. Length and sync are unchanged.
+
+### Beeps only (`--only-beeps`)
+
+- The result keeps the picture and every audio stream holds only the timer beeps of its original, silence elsewhere
+  (no voice, no music), at their original positions; length and sync are unchanged. It is named `<name>-beeps<ext>`.
+- When the video has a clear timer only its pitch is kept (stray tones from voice or music stay out); when it has none,
+  every beep-like pitch found is kept, and the run states the count and pitch. A video with no beeps is skipped with a message and no result.
+- No separation engine is used, so Demucs and the GPU are not needed; ffmpeg and numpy are. The option cannot be
+  combined with `--keep-beeps` or `--no-keep-beeps`.
 
 ### Reporting
 
