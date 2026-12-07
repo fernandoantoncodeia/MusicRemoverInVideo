@@ -57,3 +57,12 @@ fixture shift is measured and removed from the reference. A missing Demucs fails
 
 `scripts/check_architecture_docs.py` verifies the four documents and the per-change gate records, and runs inside the
 test suite because the runtime has no confirmed pre-archive hook.
+
+### 2026-12-07 — Audio offset is relative to the container start; end is checked against decoded length
+
+Real files whose timeline starts late (container start 1.525 s) came out with the audio 1.5 s behind the video. ffmpeg
+shifts the source input so its container start becomes 0, but `-itsoffset` on the audio WAV is not shifted, so the
+absolute stream start was applied twice. The offset is now `stream.start_time - container start_time`. The sync check
+compares positions relative to each container's own start, and checks the end against the length of the audio actually
+decoded from the original (containers can declare a length that is several frames off, which also made five files
+fail). A regression test builds a source with a late timeline.

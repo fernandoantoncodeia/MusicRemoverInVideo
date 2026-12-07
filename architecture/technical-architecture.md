@@ -66,7 +66,7 @@ flowchart TB
 The extracted WAV is a lossless, full-length decode, so no timestamp-dependent step can accumulate drift. Segments
 are cut by sample count: cores tile the stream exactly (equal lengths, N = ceil(length / limit)), each fed with a 2 s
 margin on each side that is cut away after separation. The decoded stream includes the source encoder's priming
-samples and the container reports a matching start time; the tool restores that start time with `-itsoffset`, and the
+samples and the container reports a matching start time; the tool restores the stream's start relative to the container start with `-itsoffset` (ffmpeg shifts the source so its container start is 0), checks the end against the decoded length of the original audio, and the
 AAC encoder's own priming moves reported start and length by up to one frame without moving the sound. For that reason
 the check compares start and end positions rather than raw durations.
 

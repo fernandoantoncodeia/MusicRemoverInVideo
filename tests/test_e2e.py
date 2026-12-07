@@ -197,3 +197,19 @@ def test_output_file_param_single_file(tools, tmp_path, monkeypatch, capsys):
     code, _ = run_cli([src, "--output-file", dest], capsys)
     assert code == 0 and dest.exists()
     assert run_cli([src, "--output-file", src], capsys)[0] == 2
+
+
+def test_container_that_starts_late_keeps_audio_aligned_with_video(tools, tmp_path):
+    """Regression: a source whose whole timeline starts at 1.5 s (common in downloaded videos) lost its alignment."""
+    from conftest import ffmpeg
+    base = make_video(tmp_path / "base.mp4", duration=6, burst=(3.0, 3.5))
+    src = tmp_path / "late.mp4"
+    ffmpeg("-i", base, "-c", "copy", "-output_ts_offset", "1.5", src)
+    before = probe_file(src)
+    assert before.start_time > 1.0
+    _, out, _ = run_one(tools, src)
+    after = probe_file(out)
+    rel_before = onset_seconds(src) - before.start_time
+    rel_after = onset_seconds(out) - after.start_time
+    assert abs(rel_after - rel_before) < 0.03
+    assert abs(after.audio[0].start_time - after.start_time - (before.audio[0].start_time - before.start_time)) < 0.03

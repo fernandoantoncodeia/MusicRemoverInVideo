@@ -133,8 +133,10 @@ def _mux_command(
 ) -> List[str]:
     cmd = [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source)]
     for stream, wav in zip(info.audio, wavs):
-        if abs(stream.start_time) >= 0.0005:
-            cmd += ["-itsoffset", f"{stream.start_time:.6f}"]
+        # ffmpeg shifts the source so its container start becomes 0, so the offset is relative to that start.
+        offset = stream.start_time - info.start_time
+        if abs(offset) >= 0.0005:
+            cmd += ["-itsoffset", f"{offset:.6f}"]
         cmd += ["-i", str(wav)]
     cmd += ["-map", "0:v?"]
     if with_subtitles:
@@ -165,26 +167,32 @@ def mux(tools: Tools, source: Path, info: MediaInfo, wavs: List[Path], dst: Path
         run(_mux_command(tools, source, info, wavs, dst, with_subtitles=False), what="writing the output video")
 
 
-def verify_sync(original: MediaInfo, produced: MediaInfo) -> None:
+def verify_sync(original: MediaInfo, produced: MediaInfo, decoded: Optional[List[float]] = None) -> None:
     """Fail unless every audio stream still starts and ends where it did, to within one audio frame.
 
-    Start and end positions are compared (not raw durations): the encoder's own priming and padding move a
-    stream's reported start and length by up to a frame, but never the position of the sound itself.
+    Positions are relative to each container's own start (the video's start), so the audio/video relationship is
+    what is compared. The end is checked against the length of the audio actually decoded from the original
+    (``decoded``, seconds per stream): the length a container declares can be off by several frames, but the
+    decoded sample count is what is heard. Encoder priming and padding move a stream's reported start and length
+    by up to a frame, hence the tolerance.
     """
     if len(produced.audio) != len(original.audio):
         raise ProcessingError(
             f"output has {len(produced.audio)} audio streams, the original {len(original.audio)}"
         )
-    for before, after in zip(original.audio, produced.audio):
+    for i, (before, after) in enumerate(zip(original.audio, produced.audio)):
         tolerance = SYNC_TOLERANCE_FRAMES / (before.sample_rate or RATE) + 0.002
-        start_error = abs(after.start_time - before.start_time)
+        before_start = before.start_time - original.start_time
+        after_start = after.start_time - produced.start_time
+        start_error = abs(after_start - before_start)
         if start_error > tolerance:
             raise ProcessingError(
                 f"audio stream {before.position}: start differs from the original by {start_error * 1000:.1f} ms "
                 f"(allowed {tolerance * 1000:.1f} ms)"
             )
-        if before.duration is not None and after.duration is not None:
-            end_error = abs((after.start_time + after.duration) - (before.start_time + before.duration))
+        expected = decoded[i] if decoded is not None else before.duration
+        if expected is not None and after.duration is not None:
+            end_error = abs((after_start + after.duration) - (before_start + expected))
             if end_error > tolerance:
                 raise ProcessingError(
                     f"audio stream {before.position}: end differs from the original by {end_error * 1000:.1f} ms "
@@ -211,11 +219,13 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
     try:
         _scratch_check(info, workdir)
         finals: List[Path] = []
+        decoded: List[float] = []
         for stream in info.audio:
             label = f"a{stream.position}"
             log(f"extracting audio stream {stream.position + 1}/{len(info.audio)}")
             wav = workdir / f"{label}.wav"
             total = extract_wav(tools, source, stream, wav)
+            decoded.append(total / RATE)
             vocals = separate_stream(tools, opts, wav, total, workdir, log, label)
             wav.unlink()
             final = workdir / f"{label}-final.wav"
@@ -224,7 +234,7 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
             finals.append(final)
         log("writing output video")
         mux(tools, source, info, finals, partial, log)
-        verify_sync(info, probe(tools.ffprobe, partial))
+        verify_sync(info, probe(tools.ffprobe, partial), decoded)
         os.replace(partial, output)
         return "done"
     finally:

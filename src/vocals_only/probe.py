@@ -34,6 +34,7 @@ class MediaInfo:
     has_video: bool
     has_subtitles: bool
     format_duration: Optional[float]
+    start_time: float = 0.0  # container start (seconds); ffmpeg shifts every input so this becomes 0
 
 
 def _float(value) -> Optional[float]:
@@ -90,6 +91,7 @@ def parse_probe(data: dict) -> MediaInfo:
         has_video=has_video,
         has_subtitles=has_subtitles,
         format_duration=_float((data.get("format") or {}).get("duration")),
+        start_time=_float((data.get("format") or {}).get("start_time")) or 0.0,
     )
 
 
