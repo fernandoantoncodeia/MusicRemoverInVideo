@@ -87,7 +87,9 @@ are cut by sample count: cores tile the stream exactly (equal lengths, N = ceil(
 margin on each side that is cut away after separation. The decoded stream includes the source encoder's priming
 samples and the container reports a matching start time; the tool restores the stream's start relative to the container start with `-itsoffset` (ffmpeg shifts the source so its container start is 0), checks the end against the decoded length of the original audio, and the
 AAC encoder's own priming moves reported start and length by up to one frame without moving the sound. For that reason
-the check compares start and end positions rather than raw durations.
+the check compares start and end positions rather than raw durations. MP3 in AVI has no header that tells a decoder
+to skip the encoder's 1105 delay samples, so for `.avi` outputs that many samples are cut from the start of each
+final WAV (and not padded back): the sound then plays at its original time and ends within one MP3 frame of it.
 
 ## Output naming and discovery
 

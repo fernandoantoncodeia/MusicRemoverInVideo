@@ -213,3 +213,15 @@ def test_container_that_starts_late_keeps_audio_aligned_with_video(tools, tmp_pa
     rel_after = onset_seconds(out) - after.start_time
     assert abs(rel_after - rel_before) < 0.03
     assert abs(after.audio[0].start_time - after.start_time - (before.audio[0].start_time - before.start_time)) < 0.03
+
+
+@pytest.mark.parametrize("rate", [44100, 48000])
+def test_avi_mp3_output_is_not_delayed_by_encoder_priming(tools, tmp_path, rate):
+    """Regression: MP3 in AVI has no header to skip the encoder delay, so the audio played ~23 ms late and failed the check."""
+    from conftest import ffmpeg
+    base = make_video(tmp_path / "base.mp4", duration=6, burst=(3.0, 3.5))
+    src = tmp_path / "old.avi"
+    ffmpeg("-i", base, "-c:v", "copy", "-c:a", "libmp3lame", "-ar", rate, "-b:a", "128k", src)
+    status, out, _ = run_one(tools, src)
+    assert status == "done"
+    assert abs(onset_seconds(out) - onset_seconds(src)) < 0.012

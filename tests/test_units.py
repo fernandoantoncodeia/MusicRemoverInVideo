@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from vocals_only.codecs import audio_encoder, faststart_args
+from vocals_only.codecs import audio_encoder, faststart_args, unsignalled_delay
 from vocals_only.discovery import derive_output, find_videos, is_output_name, is_video, plan_jobs
 from vocals_only.errors import OutputConflict, UsageError
 from vocals_only.probe import parse_probe
@@ -141,3 +141,8 @@ def test_cut_past_end_pads_silence(tmp_path):
     out = tmp_path / "o.wav"
     cut_wav(src, out, 5, 15)
     assert wav_frames(out) == 10
+
+
+def test_only_avi_mp3_has_unsignalled_encoder_delay():
+    assert unsignalled_delay(".avi") == unsignalled_delay(".AVI") == 1105
+    assert unsignalled_delay(".mp4") == unsignalled_delay(".mkv") == 0

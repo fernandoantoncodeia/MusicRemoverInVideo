@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from . import beeps
-from .codecs import audio_encoder, faststart_args
+from .codecs import audio_encoder, faststart_args, unsignalled_delay
 from .errors import ProcessingError
 from .probe import AudioStream, MediaInfo, probe
 from .segments import (
@@ -129,14 +129,19 @@ def separate_stream(
     return joined
 
 
-def finalize_wav(tools: Tools, vocals: Path, stream: AudioStream, total: int, dst: Path) -> None:
-    """Back to the stream's own sample rate and (up to stereo) channel count, exactly the original sample count."""
+def finalize_wav(tools: Tools, vocals: Path, stream: AudioStream, total: int, dst: Path, lead: int = 0) -> None:
+    """Back to the stream's own sample rate and (up to stereo) channel count, exactly the original sample count.
+
+    ``lead`` samples are cut from the start and not padded back: the encoder will put that much delay in front
+    of the audio, so the result plays at the original time and ends within one encoder frame of the original.
+    """
     rate = stream.sample_rate or RATE
     channels = min(stream.channels or CHANNELS, CHANNELS)
     count = round(total * rate / RATE)
+    lead = min(lead, max(0, count - 1))
     run(
         [tools.ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(vocals),
-         "-af", f"aresample={rate},apad=whole_len={count},atrim=end_sample={count}",
+         "-af", f"aresample={rate},apad=whole_len={count},atrim=start_sample={lead}:end_sample={count}",
          "-ar", str(rate), "-ac", str(channels), "-c:a", "pcm_s16le", str(dst)],
         what="matching separated audio to the original length",
     )
@@ -260,7 +265,7 @@ def _beep_plan(wav: Path, opts: Options, source: Path, label: str, log: Log,
 
 
 def _beeps_only_stream(tools: Tools, wav: Path, stream: AudioStream, total: int, workdir: Path, label: str,
-                       log: Log) -> Tuple[Path, bool]:
+                       log: Log, lead: int = 0) -> Tuple[Path, bool]:
     """The stream's final WAV holding only its beeps (silence elsewhere), and whether it has any."""
     found = beeps.assess_wav(wav)
     base = workdir / f"{label}-beeps-44k.wav"
@@ -273,7 +278,7 @@ def _beeps_only_stream(tools: Tools, wav: Path, stream: AudioStream, total: int,
     else:
         log(f"audio stream {stream.position + 1}: no timer beeps found")
     final = workdir / f"{label}-final.wav"
-    finalize_wav(tools, base, stream, total, final)
+    finalize_wav(tools, base, stream, total, final, lead)
     base.unlink()
     return final, bool(kept)
 
@@ -303,6 +308,7 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
         finals: List[Path] = []
         decoded: List[float] = []
         any_beeps = False
+        lead = unsignalled_delay(output.suffix)
         for stream in info.audio:
             label = f"a{stream.position}"
             log(f"extracting audio stream {stream.position + 1}/{len(info.audio)}")
@@ -310,7 +316,7 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
             total = extract_wav(tools, source, stream, wav)
             decoded.append(total / RATE)
             if opts.only_beeps:
-                final, has_beeps = _beeps_only_stream(tools, wav, stream, total, workdir, label, log)
+                final, has_beeps = _beeps_only_stream(tools, wav, stream, total, workdir, label, log, lead)
                 wav.unlink()
                 any_beeps = any_beeps or has_beeps
                 finals.append(final)
@@ -325,7 +331,7 @@ def process_file(source: Path, output: Path, tools: Tools, opts: Options, log: L
                     log("no beep needed restoring (the separation had kept them)")
             wav.unlink()
             final = workdir / f"{label}-final.wav"
-            finalize_wav(tools, vocals, stream, total, final)
+            finalize_wav(tools, vocals, stream, total, final, lead)
             vocals.unlink()
             finals.append(final)
         if opts.only_beeps and not any_beeps:

@@ -111,3 +111,13 @@ A batch over 2005 files died at file 122 with `UnicodeEncodeError` printing a na
 redirected stdout, before the per-file `try` (the progress line was printed outside it). Streams are now reconfigured
 with `errors="backslashreplace"`, `_say` has its own fallback and never raises, and folder discovery uses `os.walk`
 so an unreadable folder or entry is skipped. The per-file `except Exception` already isolates the rest.
+
+### 2026-12-09 — AVI outputs cut the MP3 encoder delay from the audio
+
+A batch over a real library failed 30 AVI files with "end differs by 30-48 ms" (the same 40 ms pattern as MKV, but a
+real shift this time). Encoding a 1.000 s onset to MP3 in AVI and decoding it put the onset at 1.023 s: libmp3lame
+writes 1105 samples of delay that a decoder only skips from a Xing/LAME header, which AVI does not carry, while the end is
+also rounded up to a 1152-sample frame (up to 24 ms), so the total reached two frames. The final WAV of an `.avi`
+output now has its first 1105 samples removed and is not padded back, so the sound lands on its original time and the
+end stays within one frame. Other containers are unchanged (AAC and Opus signal their priming). Change: none
+(bug fix found by a real batch; regression test `test_avi_mp3_output_is_not_delayed_by_encoder_priming`).
