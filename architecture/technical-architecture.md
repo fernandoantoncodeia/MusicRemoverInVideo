@@ -59,13 +59,14 @@ flowchart TB
    normalise to the same PCM format → trim each segment to its core and join by exact sample counts →
    convert back to the stream's own rate and up-to-stereo channel count, padded or trimmed to exactly the original
    number of samples.
-   Beep handling (unless `--no-keep-beeps`): right after extraction `beeps.py` assesses the original WAV (candidates,
-   pitch clusters, beep-like gate, regular start-time grid) as clear, weak or none; clear, or `--keep-beeps`, turns restoration on, weak
+   Beep handling (unless `--no-keep-beeps`): right after extraction `beeps.py` assesses the original WAV (candidates with sub-bin pitch,
+   pitch clusters, beep-like gate, five-voter ballot) as clear, weak or none; clear, or `--keep-beeps`, turns restoration on, weak
    returns a warning that `cli.py` prints after the summary. Restoration runs between the join and the conversion back: `beeps.py` reads the original and the joined vocals
    (same length, same alignment), finds beep candidates (STFT, 2048/512, energy of the strongest bin and its
    neighbours at least 60 % of the frame, RMS at least 0.02, 100 ms to 3 s, gaps up to 60 ms merged), keeps pitches
    of a beep-like pitch (3+ tones within 3 %, at least 70 % of them 150 ms or longer with RMS 0.07 or more; a clear verdict
-   also needs 5 of them on one 5-120 s grid and at least 40 % of the pitch) whose band energy in the vocals is at least 10 dB below the original's,
+   also needs a strict 5-120 s grid of 5+ tones covering 40 % of the pitch, or 4 of 5 votes (pure, tonal within 3 Hz,
+   steady level, spread over 3 of 10 slices, rhythm) with 12+ tones at 750 Hz or more; either way the pitch must pass the attention limit: groups of beeps under 3 s apart, at most 1.6 groups per 30 s) whose band energy in the vocals is at least 10 dB below the original's,
    and adds the original band-passed to pitch +/- 60 Hz with 10 ms fades. Analysis reads about 60 s at a time; numpy
    is imported only here; `cli.py` checks it up front for `--keep-beeps` (exit 2) and in auto mode skips the assessment with one warning.
    With `--only-beeps` the separation is replaced by a silent WAV of the original's exact length into which every

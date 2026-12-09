@@ -74,11 +74,70 @@ def test_four_loud_tones_at_odd_times_are_weak(tmp_path):
     assert a.verdict == B.WEAK and a.count == 4
 
 
-def test_many_irregular_loud_tones_are_weak(tmp_path):
+def test_identical_beeps_at_irregular_times_are_clear(tmp_path):
+    """A timer dropped by hand (a beep after each exercise) has no regular grid, but it is one steady tone."""
+    x = music(300)
+    starts = tuple(2 * v for v in (3.1, 9.7, 21.3, 24.9, 38.2, 51.6, 57.7, 66.1, 79.4, 88.0, 101.9, 113.3, 126.2, 140.1))
+    for s in starts:
+        tone(x, s, 0.4)
+    a = assess(x, tmp_path)
+    assert a.verdict == B.CLEAR and a.count == len(starts) and a.votes >= B.VOTES_CLEAR
+
+
+def test_steady_low_pitch_tone_without_a_grid_is_not_clear(tmp_path):
+    """Below 750 Hz a steady tone is most likely music: only a strict grid can make it clear."""
+    x = music(300)
+    for s in (3.1, 9.7, 21.3, 24.9, 38.2, 51.6, 57.7, 66.1, 79.4, 88.0, 101.9, 113.3, 126.2, 140.1):
+        tone(x, 2 * s, 0.4, 500.0)
+    assert assess(x, tmp_path).verdict == B.WEAK
+
+
+def test_a_steady_tone_more_often_than_anyone_could_attend_is_not_clear(tmp_path):
+    """Beeps every 4 s for 5 minutes (75 groups; at most about 16 are plausible) are sound, not a timer cue."""
+    x = music(300)
+    for s in np.arange(3, 296, 4.0):
+        tone(x, s, 0.4)
+    a = assess(x, tmp_path)
+    assert a.verdict == B.WEAK and not B.attention_plausible(a.beeps, 300.0)
+
+
+def test_countdown_groups_count_as_one_group_each():
+    starts = [10, 11, 12, 13, 14, 60, 61, 62, 110]
+    assert B.group_sizes(starts) == [5, 3, 1]
+
+
+def test_few_identical_beeps_at_irregular_times_stay_weak(tmp_path):
     x = music(80)
     for s in (3.1, 9.7, 21.3, 24.9, 38.2, 51.6, 57.7, 66.1):
         tone(x, s, 0.4)
     assert assess(x, tmp_path).verdict == B.WEAK
+
+
+def test_loud_tones_that_drift_and_vary_are_only_weak(tmp_path):
+    """Loud, long tones near one pitch, but the pitch wanders and the level jumps: sound, not a timer."""
+    x = music(80)
+    for s, hz, lv in ((3.1, 990, 0.15), (9.7, 1010, 0.4), (21.3, 995, 0.2), (24.9, 1014, 0.5),
+                      (38.2, 988, 0.12), (51.6, 1008, 0.35), (57.7, 992, 0.25), (66.1, 1012, 0.45)):
+        tone(x, s, 0.4, hz, lv)
+    a = assess(x, tmp_path)
+    assert a.verdict == B.WEAK and a.votes < B.VOTES_CLEAR
+
+
+def test_votes_tell_a_timer_from_voice_like_drift(tmp_path):
+    x, starts = timer()
+    a = assess(x, tmp_path)
+    ballot = B.votes(a.beeps, 60.0)
+    assert all(ballot.values()), ballot
+    drift = [B.Beep(s, s + 0.4, 1000.0 + 14 * (i % 3 - 1), 0.1 + 0.05 * (i % 4)) for i, s in enumerate(starts)]
+    ballot = B.votes(drift, 60.0)
+    assert not ballot["tonal"] and not ballot["steady"]
+
+
+def test_rhythm_share_accepts_loose_intervals_and_a_skipped_beep():
+    assert B.rhythm_share([10, 30.6, 50.1, 70.9, 90.2, 109.8]) >= 0.9  # about every 20 s
+    assert B.rhythm_share([10, 30, 50, 90, 110]) >= 0.9  # one beep skipped
+    assert B.rhythm_share([3, 9.7, 21.3, 24.9, 38.2, 51.6, 57.7]) < 0.5
+    assert B.rhythm_share([5, 5.4, 5.9]) == 0.0
 
 
 def test_music_alone_is_none(tmp_path):

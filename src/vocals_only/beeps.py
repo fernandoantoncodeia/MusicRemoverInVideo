@@ -12,7 +12,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .errors import ProcessingError
 
@@ -40,6 +40,20 @@ BLOCK_FRAMES = 4096  # STFT frames per block (about 47 s): memory does not grow 
 
 BEEPLIKE_SHARE = 0.7  # a pitch is beep-like only if this share of its tones is loud and long (voices/music are not)
 
+# --- the vote: independent mechanisms that each say "this pitch is a timer"; none is required on its own ----------
+VOTES_CLEAR = 4  # of 5 voters agreeing ...
+MIN_TIMER_HZ = 750.0  # clock beeps sit above this; a lower pitch is most likely music, so only a strict grid keeps it
+# a person can react to a group of beeps (3-5, a countdown) about every 30 s at most; real timers measure 0.7-1.1 groups per 30 s
+GROUP_GAP_S = 3.0  # beeps closer than this make one group
+MAX_GROUPS_PER_30S, MIN_GROUPS_ALLOWED = 1.6, 12  # more groups than this is not a timer (the floor spares short videos)
+MAX_GROUP_SIZE = 8  # median beeps per group at most (a long run of tones is music or a siren)
+VOTES_MIN_TONES = 12  # ... and this many tones, for a clear timer that has no strict time grid (real ones: 25-400)
+TONE_HZ = 3.0  # a synthesised tone does not wobble: tones within this of the group's pitch ...
+TONE_SHARE = 0.8  # ... at least this share of them (voice and music drift 7-20 Hz from tone to tone)
+LEVEL_SPREAD = 0.25  # steady level: robust spread (1.4826 MAD / median) of the tones' RMS at most this
+SLICES, MIN_SLICES = 10, 3  # spread over the video: tones in at least 3 of 10 equal slices
+IOI_MERGE_S, IOI_TOL, IOI_SHARE = 1.5, 0.10, 0.5  # loose rhythm: intervals within 10 % of the median (or 2-3 x it)
+
 CLEAR, WEAK, NONE = "clear", "weak", "none"
 
 
@@ -62,6 +76,7 @@ class Assessment:
     count: int = 0
     beeps: List[Beep] = field(default_factory=list)  # the cluster the verdict is about
     recurring: List[Beep] = field(default_factory=list)  # every beep whose pitch recurs (what a forced run restores)
+    votes: int = 0  # how many of the five mechanisms agreed on the winning pitch
 
 
 @dataclass
@@ -137,6 +152,7 @@ def find_candidates(samples) -> List[Beep]:
     window = np.hanning(NFFT).astype(np.float32)
     ok = np.zeros(n_frames, dtype=bool)
     peak = np.zeros(n_frames, dtype=np.int32)
+    fpeak = np.zeros(n_frames, dtype=np.float64)  # peak frequency refined below one bin (parabola on the log power)
     level = np.zeros(n_frames, dtype=np.float32)
     for first in range(0, n_frames, BLOCK_FRAMES):
         count = min(BLOCK_FRAMES, n_frames - first)
@@ -149,14 +165,18 @@ def find_candidates(samples) -> List[Beep]:
         k = lo + power[:, lo:hi].argmax(axis=1)
         rows = np.arange(count)
         purity = (cum[rows, k + 2] - cum[rows, k - 3]) / (cum[:, -1] + 1e-12)
+        la, lb, lc = (np.log(power[rows, k + d] + 1e-20) for d in (-1, 0, 1))
+        denom = la - 2 * lb + lc
+        delta = np.where(denom < -1e-9, 0.5 * (la - lc) / np.where(denom < -1e-9, denom, -1.0), 0.0)
         sl = slice(first, first + count)
         ok[sl] = (purity >= PURITY) & (rms >= MIN_RMS)
         peak[sl] = k
+        fpeak[sl] = (k + np.clip(delta, -1.0, 1.0)) * (RATE / NFFT)
         level[sl] = rms
-    return _runs(ok, peak, level, freqs)
+    return _runs(ok, peak, level, freqs, fpeak)
 
 
-def _runs(ok, peak, level, freqs) -> List[Beep]:
+def _runs(ok, peak, level, freqs, fpeak) -> List[Beep]:
     np = require_numpy()
     runs: List[List[int]] = []  # first, last frame
     for i in np.flatnonzero(ok):
@@ -182,7 +202,7 @@ def _runs(ok, peak, level, freqs) -> List[Beep]:
         end = (last * HOP + NFFT / 2 + HOP / 2) / RATE + pad
         if not MIN_BEEP_S <= end - start <= MAX_BEEP_S:
             continue
-        pitch = float(np.median(freqs[peak[first: last + 1]]))
+        pitch = float(np.median(fpeak[first: last + 1]))
         beeps.append(Beep(max(start, 0.0), end, pitch, float(level[first: last + 1].mean())))
     return beeps
 
@@ -227,32 +247,125 @@ def _strong(group: Sequence[Beep]) -> List[Beep]:
     return [b for b in group if b.duration >= CLEAR_MIN_S and b.rms >= CLEAR_MIN_RMS]
 
 
-def assess(candidates: Sequence[Beep]) -> Assessment:
+def rhythm_share(starts: Sequence[float]) -> float:
+    """Share of the gaps between successive beeps that fit one interval (or 2-3 times it, a skipped beep).
+
+    Human-timed workouts drop their beeps every 20 s give or take a second, which the strict grid of
+    ``regular_count`` rejects; the gaps still cluster. Doubled detections (< 1.5 s apart) count once.
+    """
+    np = require_numpy()
+    onsets: List[float] = []
+    for t in sorted(starts):
+        if not onsets or t - onsets[-1] > IOI_MERGE_S:
+            onsets.append(t)
+    if len(onsets) < 4:
+        return 0.0
+    gaps = np.diff(onsets)
+    median = float(np.median(gaps))
+    fit = 0
+    for g in gaps:
+        k = max(1, round(g / median))
+        if k <= 3 and abs(g - k * median) <= IOI_TOL * median * k:
+            fit += 1
+    return fit / len(gaps)
+
+
+def _robust_spread(values) -> float:
+    """1.4826 * MAD / median: a spread that a few outliers (a beep under speech) do not inflate."""
+    np = require_numpy()
+    v = np.asarray(values, dtype=float)
+    med = float(np.median(v))
+    return float(1.4826 * np.median(np.abs(v - med)) / med) if med > 0 else float("inf")
+
+
+def on_grid(group: Sequence[Beep]) -> bool:
+    """The strict test: 5+ strong tones on one regular time grid, at least 40 % of the pitch's tones."""
+    starts = [b.start for b in _strong(group)]
+    if len(starts) < CLEAR_COUNT:
+        return False
+    n = regular_count(starts)
+    return n >= CLEAR_COUNT and n >= CLEAR_REGULAR * len(group)
+
+
+def group_sizes(starts: Sequence[float]) -> List[int]:
+    """Beeps per group, a group being beeps less than GROUP_GAP_S apart (a countdown of 3-5 beeps is one group)."""
+    sizes: List[int] = []
+    last = None
+    for t in sorted(starts):
+        if last is None or t - last > GROUP_GAP_S:
+            sizes.append(0)
+        sizes[-1] += 1
+        last = t
+    return sizes
+
+
+def attention_plausible(group: Sequence[Beep], duration: float) -> bool:
+    """Could a person be asked to attend to this many beeps? At most about one group per 30 s, of a few beeps."""
+    np = require_numpy()
+    sizes = group_sizes([b.start for b in group])
+    allowed = max(MIN_GROUPS_ALLOWED, MAX_GROUPS_PER_30S * duration / 30.0)
+    return len(sizes) <= allowed and float(np.median(sizes)) <= MAX_GROUP_SIZE
+
+
+def votes(group: Sequence[Beep], duration: float) -> Dict[str, bool]:
+    """The five independent opinions on whether one pitch's tones are a workout timer.
+
+    pure     most tones are loud and long (not the short, quiet tones of voice and music)
+    tonal    most tones sit within a few Hz of one pitch (a synthesised tone does not drift; voices do)
+    steady   the tones' level is nearly constant (a timer plays one sample at one volume)
+    spread   the tones turn up through the video, not in one passage
+    rhythm   the beeps follow a strict time grid, or at least a loose repeating interval
+    """
+    np = require_numpy()
+    pitches = np.array([b.pitch for b in group])
+    near = np.abs(pitches - np.median(pitches)) <= TONE_HZ
+    slices = {min(SLICES - 1, int(b.start / duration * SLICES)) for b in group} if duration > 0 else set()
+    strong = _strong(group)
+    starts = [b.start for b in strong] or [b.start for b in group]
+    return {
+        "pure": len(strong) >= BEEPLIKE_SHARE * len(group),
+        "tonal": float(near.mean()) >= TONE_SHARE,
+        "steady": _robust_spread([b.rms for b in group]) <= LEVEL_SPREAD,
+        "spread": len(slices) >= MIN_SLICES,
+        "rhythm": on_grid(group) or rhythm_share(starts) >= IOI_SHARE,
+    }
+
+
+def assess(candidates: Sequence[Beep], duration: Optional[float] = None) -> Assessment:
     """clear / weak / none for a stream, from its candidate tones alone (the vocals do not exist yet).
 
-    A pitch counts as beep-like when it recurs (3+) and most of its tones are loud and long. Of those, one with 5+
-    strong tones on a regular time grid is a clear timer; any other is weak signs.
+    A pitch is eligible when it recurs (3+ tones within 3 %) and most of its tones are loud and long (voice and music
+    are not): that is the ``pure`` vote, a precondition. Every eligible pitch is then put to the five ``votes``: a
+    clear timer is one with a strict time grid, or with 4 of 5 votes, 12+ tones and a pitch of 750 Hz or more (lower is most likely music); a pitch with more beeps than a person can attend to (over about 1.6 groups per 30 s) is at most weak; anything else eligible is weak. No other single mechanism decides, so a
+    timer that is loose in time (a beep after each exercise) is found, and music at the same pitch (drifting,
+    uneven) is not.
     """
-    groups = []
-    for g in cluster_by_pitch(candidates):
-        strong = _strong(g)
-        if len(g) >= MIN_RECUR and len(strong) >= MIN_RECUR and len(strong) >= BEEPLIKE_SHARE * len(g):
-            groups.append(g)
-    recurring = [b for g in groups for b in g]
-    best = Assessment(NONE, recurring=recurring)
-    for group in groups:
+    np = require_numpy()
+    if duration is None:
+        duration = max((b.end for b in candidates), default=0.0)
+    best = Assessment(NONE)
+    recurring: List[Beep] = []
+    for group in cluster_by_pitch(candidates):
         strong = _strong(group)
-        on_grid = regular_count([b.start for b in strong]) if len(strong) >= CLEAR_COUNT else 0
-        verdict = CLEAR if on_grid >= CLEAR_COUNT and on_grid >= CLEAR_REGULAR * len(group) else WEAK
-        rank = (verdict == CLEAR, len(group))
-        if best.verdict == NONE or rank > (best.verdict == CLEAR, best.count):
+        if not (len(group) >= MIN_RECUR and len(strong) >= MIN_RECUR and len(strong) >= BEEPLIKE_SHARE * len(group)):
+            continue
+        recurring.extend(group)
+        yes = sum(votes(group, duration).values())
+        pitch = float(np.median([b.pitch for b in group]))
+        voted = yes >= VOTES_CLEAR and len(group) >= VOTES_MIN_TONES and pitch >= MIN_TIMER_HZ
+        plausible = attention_plausible(group, duration)
+        verdict = CLEAR if (voted or on_grid(group)) and plausible else WEAK
+        rank = (verdict == CLEAR, yes, len(group))
+        if best.verdict == NONE or rank > (best.verdict == CLEAR, best.votes, best.count):
             pitches = sorted(b.pitch for b in group)
-            best = Assessment(verdict, pitches[len(pitches) // 2], len(group), list(group), recurring)
+            best = Assessment(verdict, pitches[len(pitches) // 2], len(group), list(group), votes=yes)
+    best.recurring = recurring
     return best
 
 
 def assess_wav(original: Path) -> Assessment:
-    return assess(find_candidates(_open(original)))
+    samples = _open(original)
+    return assess(find_candidates(samples), len(samples) / RATE)
 
 
 # --- putting beeps back --------------------------------------------------------------------------------------------

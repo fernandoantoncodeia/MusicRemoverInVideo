@@ -121,3 +121,28 @@ also rounded up to a 1152-sample frame (up to 24 ms), so the total reached two f
 output now has its first 1105 samples removed and is not padded back, so the sound lands on its original time and the
 end stays within one frame. Other containers are unchanged (AAC and Opus signal their priming). Change: none
 (bug fix found by a real batch; regression test `test_avi_mp3_output_is_not_delayed_by_encoder_priming`).
+
+### 2026-12-09 — Beep verdict is a five-voter ballot over sub-bin pitches
+
+Measured on real files: the timer tone is a pure 1000 Hz (pitch spread 0-3 Hz between beeps, level spread about 0.1,
+77-95 % of its tones loud and long), while voice and music groups at the same pitch drift 7-22 Hz. FFT bins are 21.5 Hz
+wide, so `find_candidates` now interpolates the peak on the log power of three bins (reported pitch 1000 Hz, not the
+991 Hz bin centre). `assess` keeps the old beep-like gate as eligibility, then `votes` counts pure, tonal (80 % within
+3 Hz), steady (robust level spread <= 0.25), spread (3 of 10 slices) and rhythm (strict grid or 50 % of gaps within 10 %
+of one interval). Clear is a strict grid (old rule) or 4 votes with 12+ tones (two real files with 5-6 stray tones
+reached 4 votes). `scripts/reassess_log.py` re-runs the assessment on every not-kept file of a log. Change:
+`improve-beep-detection-voting`.
+
+### 2026-12-09 — The vote path needs a clock-like pitch (750 Hz or more)
+
+Clock and timer beeps sit above 750 Hz, and a steady tone below it is most likely music (the first sweep over a real log
+produced a 494 Hz "clear" in a video whose real timer is 1000 Hz). The vote path to a clear verdict now also requires a
+pitch of 750 Hz or more; below it only the strict time grid (the old rule) can make a pitch clear. Timing regularity
+stays one vote among five and is never required: recovery times differ, so gaps differ. Change: `improve-beep-detection-voting`.
+
+### 2026-12-09 — A clear timer must respect a human attention limit
+
+A person can react to a group of 3-5 beeps about every 30 s at most; a 30-minute video cannot have hundreds of cues. Measured on
+real timers (beeps under 3 s apart as one group): 0.7-1.1 groups per 30 s, groups of 4-7 beeps. A pitch with more than
+1.6 groups per 30 s of audio (at least 12 allowed) or a median group over 8 beeps can now be at most weak, whichever path
+(grid or vote) would have made it clear. Change: `improve-beep-detection-voting`.

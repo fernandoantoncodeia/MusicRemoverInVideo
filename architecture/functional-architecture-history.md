@@ -79,3 +79,12 @@ clear timer only its pitch is kept; with none, every beep-like pitch is, so weak
 A 2005-file run died at an emoji file name (console encoding error while printing). File names are now printed with
 unencodable characters as escapes, reporting never fails a file, and unreadable folders are skipped during discovery.
 Change: `fix-batch-survives-unprintable-names`.
+
+### 2026-12-09 — Timer beeps are recognised by agreement of several mechanisms
+
+A real batch of 2005 videos left 640 files at "possible timer beeps, not kept", among them every MetaShred video and
+nearly every Caroline Girvan video, whose timers do beep after each exercise. The clear verdict demanded a strict time
+grid, which timers dropped by hand never have. The verdict is now a vote of independent signs (loud and long, one
+precise pitch, steady level, spread over the video, rhythm), so a steady timer tone is kept without a regular grid
+while drifting voice or music at the same pitch is not. A past log can be re-assessed to find the videos to redo.
+Change: `improve-beep-detection-voting`.

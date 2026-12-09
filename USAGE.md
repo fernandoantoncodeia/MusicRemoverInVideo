@@ -108,9 +108,12 @@ fraction of a second long, repeating at one pitch.
 
 | What it finds | What happens |
 | --- | --- |
-| a **clear timer**: at least 5 loud beeps of one pitch, repeating on a regular schedule (every 20 s, say) | they are kept automatically; the output says `timer beeps detected (34 at 991 Hz); keeping them` |
-| **weak signs**: loud, long tones of one pitch that repeat but without a regular schedule | nothing is kept; the file is named in a warning after the summary, with how to keep them |
+| a **clear timer**: loud, long beeps that are one steady tone (same pitch to within a few Hz, same level), turn up through the whole video and either follow a schedule (every 20 s, say) or are numerous (12+, as when a beep follows each exercise) at 750 Hz or higher, and no more than about one countdown group per 20-30 s (a tone sounding far more often is not a cue) (lower steady tones are taken for music) | they are kept automatically; the output says `timer beeps detected (34 at 1000 Hz); keeping them` |
+| **weak signs**: loud, long tones of one pitch that repeat but drift in pitch or level, or are too few to be sure | nothing is kept; the file is named in a warning after the summary, with how to keep them |
 | nothing | nothing happens |
+
+To check which videos of an earlier run would now keep their beeps (without running Demucs), use
+`python scripts/reassess_log.py run.log`: it writes a report and a list of sources to redo with `--overwrite`.
 
 Only a narrow band around the beep's pitch is brought back from the original, only while it sounds, with faded ends, so
 the music around it stays out. A beep that is not a pure tone loses some brightness but keeps its pitch and rhythm.
@@ -173,8 +176,8 @@ the original's. The video stream is copied, never re-encoded.
 - Subtitles, chapters and metadata are kept. If a container cannot hold a subtitle format, the subtitles are left out
   with a warning.
 - A video whose audio is multi-language keeps every language as its own stream, each separated on its own.
-- Beep detection looks for pure tones. Cues made of several tones, bells and whistles are not recognised, and a timer
-  with irregular intervals is only reported as a warning.
+- Beep detection looks for pure tones. Cues made of several tones, bells and whistles are not recognised. The verdict
+  is a vote of several signs (see above), so a timer with irregular intervals is still kept when its tone is steady.
 - Files you name explicitly must have one of the video extensions above.
 
 ## Troubleshooting

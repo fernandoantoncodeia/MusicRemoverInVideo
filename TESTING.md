@@ -10,7 +10,7 @@ end-to-end tests that build small videos with ffmpeg and run the real pipeline w
 sync with an audio start offset, long audio in segments, several audio streams and tags, other containers, no-audio
 files, existing outputs, failures and Ctrl-C leaving nothing behind, a bad file inside a batch, folders, recursion,
 `--output-dir`, `--output-file`, `--dry-run`, missing ffmpeg, and paths with spaces and non-ASCII characters. Timer beeps have their own tests:
-`tests/test_beeps.py` (synthetic audio: regular timers at several pitches and levels give a clear verdict, odd tones
+`tests/test_beeps.py` (synthetic audio: regular timers at several pitches and levels give a clear verdict, so do identical beeps at irregular times (the vote), few odd tones and drifting, uneven tones
 are weak, music, voice-like harmonics, clicks and lone tones are none, restoration touches only the beep band, with
 faded edges and unchanged length) and `tests/test_beeps_e2e.py` (the pipeline and command line with a Demucs stand-in
 that removes the tone: automatic keeping, the end-of-run warning, both flags, missing numpy; and `--only-beeps` with no

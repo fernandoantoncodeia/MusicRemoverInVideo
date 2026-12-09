@@ -64,10 +64,13 @@ command-line program for Windows and macOS; it has no interface other than its c
 
 ### Keeping timer beeps
 
-- Each video's audio is assessed before separation. A **clear** timer pattern (at least 5 loud beeps of 150 ms or more at
-  one pitch, most starting on a regular time grid) turns beep keeping on automatically, and the run says so and how to
-  turn it off. **Weak signs** (a few similar tones, or many at irregular times) leave it off and are listed in a warning
-  at the end of the run, naming the file and the option that would keep them. Anything less is silent.
+- Each video's audio is assessed before separation. A **clear** timer pattern turns beep keeping on automatically, and
+  the run says so and how to turn it off. A pitch is judged by a vote of independent signs: its tones are loud and long,
+  sit at one precise pitch (a timer tone does not drift, voices do), keep one level, turn up through the whole video and
+  follow some rhythm. A strict time grid is not required: timers dropped by hand after each exercise are kept. **Weak
+  signs** (a few similar tones, or tones that drift or vary) leave keeping off and are listed in a warning at the end of
+  the run, naming the file and the option that would keep them. Anything less is silent.
+- A past run's log can be re-assessed (`scripts/reassess_log.py`) to list the videos that would now keep their beeps.
 - `--keep-beeps` forces keeping on whatever the assessment says; `--no-keep-beeps` forces it off and skips the analysis.
   Giving both is a usage error. The warning never changes the exit status.
 - When on, the beeps of the stream (near-pure tones, 0.1-3 s, recurring at one pitch, removed by the separation) are
