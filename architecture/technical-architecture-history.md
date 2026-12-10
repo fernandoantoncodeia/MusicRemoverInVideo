@@ -146,3 +146,10 @@ A person can react to a group of 3-5 beeps about every 30 s at most; a 30-minute
 real timers (beeps under 3 s apart as one group): 0.7-1.1 groups per 30 s, groups of 4-7 beeps. A pitch with more than
 1.6 groups per 30 s of audio (at least 12 allowed) or a median group over 8 beeps can now be at most weak, whichever path
 (grid or vote) would have made it clear. Change: `improve-beep-detection-voting`.
+
+### 2026-12-10 — Attention cap 4 groups per 30 s, pitch floor 550 Hz
+
+Reassessing a real log showed the limits of the two previous entries excluded real Caroline Girvan timers: Tabata/HIIT
+videos beep every 10 s (3.3 groups per 30 s, against the cap of 1.6), and her Strong & Lean series beeps at 587 Hz
+(against the floor of 750 Hz). The cap is now 4 groups per 30 s and the floor 550 Hz (music-like groups seen: 339-494 Hz). 16 of 22
+previously excluded videos become clear. Change: `relax-beep-limits-for-interval-timers`.

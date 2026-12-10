@@ -42,10 +42,10 @@ BEEPLIKE_SHARE = 0.7  # a pitch is beep-like only if this share of its tones is 
 
 # --- the vote: independent mechanisms that each say "this pitch is a timer"; none is required on its own ----------
 VOTES_CLEAR = 4  # of 5 voters agreeing ...
-MIN_TIMER_HZ = 750.0  # clock beeps sit above this; a lower pitch is most likely music, so only a strict grid keeps it
-# a person can react to a group of beeps (3-5, a countdown) about every 30 s at most; real timers measure 0.7-1.1 groups per 30 s
+MIN_TIMER_HZ = 550.0  # timer beeps sit above this (real ones: 587-1000 Hz); lower is most likely music, so only a strict grid keeps it
+# a person can react to a group of beeps (3-5, a countdown) about every 30 s; interval (Tabata) timers beep every 10 s, 3.3 groups per 30 s
 GROUP_GAP_S = 3.0  # beeps closer than this make one group
-MAX_GROUPS_PER_30S, MIN_GROUPS_ALLOWED = 1.6, 12  # more groups than this is not a timer (the floor spares short videos)
+MAX_GROUPS_PER_30S, MIN_GROUPS_ALLOWED = 4.0, 12  # more groups than this is not a timer (the floor spares short videos)
 MAX_GROUP_SIZE = 8  # median beeps per group at most (a long run of tones is music or a siren)
 VOTES_MIN_TONES = 12  # ... and this many tones, for a clear timer that has no strict time grid (real ones: 25-400)
 TONE_HZ = 3.0  # a synthesised tone does not wobble: tones within this of the group's pitch ...
@@ -336,7 +336,7 @@ def assess(candidates: Sequence[Beep], duration: Optional[float] = None) -> Asse
 
     A pitch is eligible when it recurs (3+ tones within 3 %) and most of its tones are loud and long (voice and music
     are not): that is the ``pure`` vote, a precondition. Every eligible pitch is then put to the five ``votes``: a
-    clear timer is one with a strict time grid, or with 4 of 5 votes, 12+ tones and a pitch of 750 Hz or more (lower is most likely music); a pitch with more beeps than a person can attend to (over about 1.6 groups per 30 s) is at most weak; anything else eligible is weak. No other single mechanism decides, so a
+    clear timer is one with a strict time grid, or with 4 of 5 votes, 12+ tones and a pitch of 550 Hz or more (lower is most likely music); a pitch with more beeps than a person can attend to (over about 4 groups per 30 s) is at most weak; anything else eligible is weak. No other single mechanism decides, so a
     timer that is loose in time (a beep after each exercise) is found, and music at the same pitch (drifting,
     uneven) is not.
     """

@@ -22,7 +22,7 @@ The system SHALL, unless `--no-keep-beeps` is given, assess the original audio o
 - **THEN** it is classified as none, nothing is reported about beeps and its result is identical to a run without beep support
 
 ### Requirement: Criteria for the assessment verdict
-The system SHALL treat a pitch as eligible when it recurs 3 or more times (within 3 %) and at least 70 % of its tones are loud and 150 ms or longer. It SHALL classify a stream as a clear pattern when an eligible pitch has a strict time grid, or has 4 or more votes, 12 or more tones and a pitch of 750 Hz or more; as weak signs for any other eligible pitch; otherwise as none.
+The system SHALL treat a pitch as eligible when it recurs 3 or more times (within 3 %) and at least 70 % of its tones are loud and 150 ms or longer. It SHALL classify a stream as a clear pattern when an eligible pitch has a strict time grid, or has 4 or more votes, 12 or more tones and a pitch of 550 Hz or more; as weak signs for any other eligible pitch; otherwise as none.
 
 #### Scenario: Timer dropped by hand
 - **WHEN** a video has the same steady tone, at one level, about 100 times through a workout, at irregular times (after each exercise)
@@ -33,7 +33,7 @@ The system SHALL treat a pitch as eligible when it recurs 3 or more times (withi
 - **THEN** it is classified as weak signs, not clear
 
 #### Scenario: Low pitch without a grid
-- **WHEN** an eligible pitch below 750 Hz has 4 or more votes and 12 or more tones but no strict grid
+- **WHEN** an eligible pitch below 550 Hz has 4 or more votes and 12 or more tones but no strict grid
 - **THEN** it is classified as weak signs
 
 #### Scenario: Few tones without a grid
@@ -142,7 +142,7 @@ The system SHALL report, for each audio stream whose beeps are restored, how man
 - **THEN** one warning says beep detection was skipped and why, and every file is processed as without beep support
 
 ### Requirement: Attention limit on a clear pattern
-The system SHALL NOT classify a pitch as a clear pattern when its beeps are more numerous than a person can attend to: beeps less than 3 s apart form one group, and a pitch with more than 1.6 groups per 30 s of audio (never fewer than 12 groups allowed), or a median group of more than 8 beeps, SHALL be at most weak signs.
+The system SHALL NOT classify a pitch as a clear pattern when its beeps are more numerous than a person can attend to: beeps less than 3 s apart form one group, and a pitch with more than 4 groups per 30 s of audio (never fewer than 12 groups allowed), or a median group of more than 8 beeps, SHALL be at most weak signs.
 
 #### Scenario: Steady tone far too often
 - **WHEN** a steady tone of one pitch sounds every 4 s for 5 minutes
@@ -151,6 +151,10 @@ The system SHALL NOT classify a pitch as a clear pattern when its beeps are more
 #### Scenario: Countdown groups
 - **WHEN** a timer sounds 3-5 beeps before each set about every 30 s
 - **THEN** each countdown counts as one group and the stream is still classified as clear
+
+#### Scenario: Tabata timer
+- **WHEN** a 30-minute interval workout has a steady 1000 Hz beep every 10 s
+- **THEN** the stream is classified as clear
 
 ### Requirement: Votes on an eligible pitch
 The system SHALL put each eligible pitch to a vote of five independent mechanisms: pure (loud, long tones are 70 % or more), tonal (80 % or more of the tones within 3 Hz of the pitch), steady (robust level spread of 0.25 or less), spread (tones in 3 or more of 10 equal slices of the audio) and rhythm (a strict time grid, or half of the gaps between beeps within 10 % of one interval or of 2-3 times it). Rhythm is one vote and never required.

@@ -85,7 +85,7 @@ def test_identical_beeps_at_irregular_times_are_clear(tmp_path):
 
 
 def test_steady_low_pitch_tone_without_a_grid_is_not_clear(tmp_path):
-    """Below 750 Hz a steady tone is most likely music: only a strict grid can make it clear."""
+    """Below 550 Hz a steady tone is most likely music: only a strict grid can make it clear."""
     x = music(300)
     for s in (3.1, 9.7, 21.3, 24.9, 38.2, 51.6, 57.7, 66.1, 79.4, 88.0, 101.9, 113.3, 126.2, 140.1):
         tone(x, 2 * s, 0.4, 500.0)

@@ -66,7 +66,7 @@ flowchart TB
    neighbours at least 60 % of the frame, RMS at least 0.02, 100 ms to 3 s, gaps up to 60 ms merged), keeps pitches
    of a beep-like pitch (3+ tones within 3 %, at least 70 % of them 150 ms or longer with RMS 0.07 or more; a clear verdict
    also needs a strict 5-120 s grid of 5+ tones covering 40 % of the pitch, or 4 of 5 votes (pure, tonal within 3 Hz,
-   steady level, spread over 3 of 10 slices, rhythm) with 12+ tones at 750 Hz or more; either way the pitch must pass the attention limit: groups of beeps under 3 s apart, at most 1.6 groups per 30 s) whose band energy in the vocals is at least 10 dB below the original's,
+   steady level, spread over 3 of 10 slices, rhythm) with 12+ tones at 550 Hz or more; either way the pitch must pass the attention limit: groups of beeps under 3 s apart, at most 4 groups per 30 s) whose band energy in the vocals is at least 10 dB below the original's,
    and adds the original band-passed to pitch +/- 60 Hz with 10 ms fades. Analysis reads about 60 s at a time; numpy
    is imported only here; `cli.py` checks it up front for `--keep-beeps` (exit 2) and in auto mode skips the assessment with one warning.
    With `--only-beeps` the separation is replaced by a silent WAV of the original's exact length into which every

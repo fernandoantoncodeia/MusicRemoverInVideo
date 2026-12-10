@@ -108,7 +108,7 @@ fraction of a second long, repeating at one pitch.
 
 | What it finds | What happens |
 | --- | --- |
-| a **clear timer**: loud, long beeps that are one steady tone (same pitch to within a few Hz, same level), turn up through the whole video and either follow a schedule (every 20 s, say) or are numerous (12+, as when a beep follows each exercise) at 750 Hz or higher, and no more than about one countdown group per 20-30 s (a tone sounding far more often is not a cue) (lower steady tones are taken for music) | they are kept automatically; the output says `timer beeps detected (34 at 1000 Hz); keeping them` |
+| a **clear timer**: loud, long beeps that are one steady tone (same pitch to within a few Hz, same level), turn up through the whole video and either follow a schedule (every 20 s, say) or are numerous (12+, as when a beep follows each exercise) at 550 Hz or higher (lower steady tones are taken for music), and no more than about 4 beep groups per 30 s (a Tabata beeps every 10 s; a tone far more often is not a cue) | they are kept automatically; the output says `timer beeps detected (34 at 1000 Hz); keeping them` |
 | **weak signs**: loud, long tones of one pitch that repeat but drift in pitch or level, or are too few to be sure | nothing is kept; the file is named in a warning after the summary, with how to keep them |
 | nothing | nothing happens |
 
